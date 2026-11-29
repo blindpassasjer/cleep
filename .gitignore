@@ -5,3 +5,6 @@ dist-server
 data
 *.tsbuildinfo
 .DS_Store
+
+# Generated knowledge-graph output (graphify)
+graphify-out/
