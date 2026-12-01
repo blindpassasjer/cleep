@@ -5,3 +5,6 @@ dist-server
 data
 *.tsbuildinfo
 .DS_Store
+
+# Graphify code-graph cache (local tool output)
+graphify-out/
