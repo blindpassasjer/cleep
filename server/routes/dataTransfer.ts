@@ -1,14 +1,14 @@
 import { Router } from 'express';
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { asc, eq, inArray } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import { runBatch } from '../db/batch.js';
-import { notes, noteLabels, labels, attachments, type ChecklistItem } from '../db/schema.js';
+import { notes, noteLabels, labels, attachments } from '../db/tables.js';
+import type { ChecklistItem } from '../db/schema.js';
 import { requireAuth } from '../middleware/session.js';
 import { uploadRateLimit } from '../middleware/rateLimit.js';
-import { attachmentToApi, sanitizeFilenameForPath } from '../lib/attachments.js';
+import { attachmentToApi, chunk, sanitizeFilenameForPath } from '../lib/attachments.js';
 import { VALID_COLORS } from '../lib/colors.js';
 import { blocksFromLegacy, effectiveBlocks } from '../lib/blocks.js';
-import { isUniqueViolation } from '../db/errors.js';
 
 // Export and Google Keep import are assembled in the browser (src/lib/dataTransfer.ts): zipping or
 // unzipping a whole library inside one request is far beyond a Cloudflare Worker's CPU budget, and
@@ -102,6 +102,8 @@ dataTransferRouter.get('/export/data', uploadRateLimit, async (req, res) => {
 export const MAX_IMPORT_BATCH = 25;
 const MAX_LABELS_PER_NOTE = 20;
 const MAX_ITEMS = 300;
+/** Label rows per insert: 4 columns each stays under D1's 100 bound parameters. */
+const LABEL_INSERT_CHUNK = 24;
 
 interface ImportNoteInput {
   title?: unknown;
@@ -160,21 +162,13 @@ dataTransferRouter.post('/import/notes', uploadRateLimit, async (req, res) => {
         if (name && !labelIdByName.has(name.toLowerCase())) wantedNames.set(name.toLowerCase(), name);
       }
     }
-    for (const [key, name] of wantedNames) {
-      const id = crypto.randomUUID();
-      try {
-        await db.insert(labels).values({ id, userId, name, color: 'default' });
-        labelIdByName.set(key, id);
-      } catch (err) {
-        if (!isUniqueViolation(err)) throw err;
-        // Created concurrently (e.g. two import tabs) -- use the row that won.
-        const [row] = await db
-          .select({ id: labels.id })
-          .from(labels)
-          .where(and(eq(labels.userId, userId), eq(labels.name, name)))
-          .limit(1);
-        if (row) labelIdByName.set(key, row.id);
-      }
+    if (wantedNames.size > 0) {
+      // One batch however many labels are new (a Worker gets 50 queries per request), and
+      // onConflictDoNothing covers a label created concurrently, e.g. by a second import tab.
+      const rows = [...wantedNames.values()].map((name) => ({ id: crypto.randomUUID(), userId, name, color: 'default' }));
+      await runBatch(chunk(rows, LABEL_INSERT_CHUNK).map((part) => db.insert(labels).values(part).onConflictDoNothing()));
+      const now = await db.select({ id: labels.id, name: labels.name }).from(labels).where(eq(labels.userId, userId));
+      for (const l of now) labelIdByName.set(l.name.toLowerCase(), l.id);
     }
 
     const noteIds: string[] = [];

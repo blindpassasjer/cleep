@@ -4,7 +4,7 @@ import { eq } from 'drizzle-orm';
 import { hashPassword, needsRehash, verifyPassword } from '../server/lib/password.js';
 import { createUser, login } from './helpers.js';
 import { db } from '../server/db/client.js';
-import { users } from '../server/db/schema.js';
+import { users } from '../server/db/tables.js';
 
 const ENV_KEYS = ['PASSWORD_HASH', 'PASSWORD_HASH_ITERATIONS'] as const;
 const saved = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));

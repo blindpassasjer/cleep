@@ -33,10 +33,12 @@ export function assertRequiredEnv(): void {
   }
 }
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DIST_DIR = path.resolve(__dirname, '../dist');
+export interface AppOptions {
+  /** Serve the built frontend from dist/. Off on Cloudflare, where Workers static assets serve it. */
+  serveFrontend?: boolean;
+}
 
-export function createApp(): express.Express {
+export function createApp({ serveFrontend = true }: AppOptions = {}): express.Express {
   const app = express();
   app.disable('x-powered-by');
   if (process.env.TRUST_PROXY === 'true') {
@@ -68,6 +70,19 @@ export function createApp(): express.Express {
     next();
   });
 
+  if (serveFrontend) serveBuiltFrontend(app);
+
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    console.error('Unhandled error:', err);
+    res.status(500).json({ error: 'Something went wrong. Please try again.' });
+  });
+
+  return app;
+}
+
+function serveBuiltFrontend(app: express.Express): void {
+  const distDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist');
   // index.html and the service worker script must never be cached by the browser (or a proxy in
   // between) -- workbox's precache manifest (which is what actually makes a new build's JS/CSS get
   // fetched) lives inside sw.js, and the hashed asset filenames a new build needs are referenced from
@@ -75,7 +90,7 @@ export function createApp(): express.Express {
   // matter how aggressively the app's own update-check code (src/main.tsx) polls -- there's nothing
   // left for it to discover if the browser never re-requests these two.
   app.use(
-    express.static(DIST_DIR, {
+    express.static(distDir, {
       setHeaders: (res, filePath) => {
         if (filePath.endsWith('sw.js') || filePath.endsWith('index.html')) {
           res.setHeader('Cache-Control', 'no-cache');
@@ -85,14 +100,6 @@ export function createApp(): express.Express {
   );
   app.get('*', (_req, res) => {
     res.setHeader('Cache-Control', 'no-cache');
-    res.sendFile(path.join(DIST_DIR, 'index.html'));
+    res.sendFile(path.join(distDir, 'index.html'));
   });
-
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-    console.error('Unhandled error:', err);
-    res.status(500).json({ error: 'Something went wrong. Please try again.' });
-  });
-
-  return app;
 }

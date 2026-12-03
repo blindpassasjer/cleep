@@ -79,22 +79,28 @@ let limiterSeq = 0;
 export function createRateLimit(options: RateLimitOptions & { name?: string }) {
   const name = options.name ?? `limiter-${++limiterSeq}`;
 
-  return async function rateLimit(req: Request, res: Response, next: NextFunction): Promise<void> {
-    let allowed: boolean;
+  /** True if one more request from `key` is allowed. Fails open: a limiter outage shouldn't take the app down. */
+  async function check(key: string): Promise<boolean> {
     try {
-      allowed = await backend.hit(name, clientIp(req), options);
+      return await backend.hit(name, key, options);
     } catch (err) {
-      // Fail open: a limiter outage shouldn't take the whole app down with it.
       console.error('Rate limit check failed:', err);
-      allowed = true;
+      return true;
     }
-    if (!allowed) {
-      res.status(429).json({ error: 'Too many requests. Please try again shortly.' });
+  }
+
+  const middleware = async function rateLimit(req: Request, res: Response, next: NextFunction): Promise<void> {
+    if (!(await check(clientIp(req)))) {
+      res.status(429).json({ error: TOO_MANY_REQUESTS });
       return;
     }
     next();
   };
+  // The Cloudflare Worker's own upload handler (outside Express) checks the same limiter directly.
+  return Object.assign(middleware, { check });
 }
+
+export const TOO_MANY_REQUESTS = 'Too many requests. Please try again shortly.';
 
 /**
  * Limiter for auth endpoints (login/register/password). Tunable via AUTH_RATE_LIMIT_MAX and

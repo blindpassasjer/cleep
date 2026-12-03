@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { createUserAndLogin } from './helpers.js';
 import { db } from '../server/db/client.js';
-import { notes, noteLabels } from '../server/db/schema.js';
+import { notes, noteLabels } from '../server/db/tables.js';
+import { chunk } from '../server/lib/attachments.js';
 
 type Agent = Awaited<ReturnType<typeof createUserAndLogin>>['agent'];
 
@@ -102,12 +103,14 @@ describe('large libraries', () => {
       title: `note ${i}`,
       position: base + i,
     }));
-    await db.insert(notes).values(rows);
+    // Inserted in small chunks: one multi-row insert would bind far more than D1's 100 parameters.
+    for (const part of chunk(rows, 4)) await db.insert(notes).values(part);
     // Every note is Work; every third is also Urgent.
-    await db.insert(noteLabels).values([
+    const links = [
       ...rows.map((r) => ({ noteId: r.id, labelId: work })),
       ...rows.filter((_, i) => i % 3 === 0).map((r) => ({ noteId: r.id, labelId: urgent })),
-    ]);
+    ];
+    for (const part of chunk(links, 45)) await db.insert(noteLabels).values(part);
     const withFile = rows[149].id;
     await upload(agent, withFile, Buffer.from('img'));
 

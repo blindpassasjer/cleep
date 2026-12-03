@@ -1,6 +1,6 @@
 import { eq, inArray } from 'drizzle-orm';
 import { db } from '../db/client.js';
-import { attachments } from '../db/schema.js';
+import { attachments } from '../db/tables.js';
 import { storage } from '../storage/index.js';
 
 export const ATTACHMENT_MAX_SIZE_BYTES = 100 * 1024 * 1024; // covers a short video/audio recording

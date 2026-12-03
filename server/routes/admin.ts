@@ -1,8 +1,8 @@
 import { Router } from 'express';
 import { hashPassword } from '../lib/password.js';
-import { eq, sql } from 'drizzle-orm';
+import { count, eq } from 'drizzle-orm';
 import { db } from '../db/client.js';
-import { users, notes, sessions } from '../db/schema.js';
+import { users, notes, sessions } from '../db/tables.js';
 import { isUniqueViolation } from '../db/errors.js';
 import { requireAuth, requireAdmin } from '../middleware/session.js';
 import { getRegistrationOpen, setRegistrationOpen } from '../lib/settings.js';
@@ -20,7 +20,7 @@ adminRouter.use(requireAuth, requireAdmin);
 adminRouter.get('/users', async (_req, res) => {
   try {
     const userRows = await db.select().from(users).orderBy(users.createdAt);
-    const noteCounts = await db.select({ userId: notes.userId, count: sql<number>`count(*)::int` }).from(notes).groupBy(notes.userId);
+    const noteCounts = await db.select({ userId: notes.userId, count: count() }).from(notes).groupBy(notes.userId);
     const countByUser = new Map(noteCounts.map((row) => [row.userId, row.count]));
 
     res.json({
@@ -148,7 +148,7 @@ adminRouter.patch('/users/:id', async (req, res) => {
       return;
     }
     const [countRow] = await db
-      .select({ count: sql<number>`count(*)::int` })
+      .select({ count: count() })
       .from(notes)
       .where(eq(notes.userId, row.id));
     res.json({

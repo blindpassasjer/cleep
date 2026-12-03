@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { hashPassword } from '../lib/password.js';
 import { db } from './client.js';
-import { users } from './schema.js';
+import { users } from './tables.js';
 
 /**
  * Idempotent admin bootstrap. If ADMIN_EMAIL/ADMIN_PASSWORD are both set and no user with that

@@ -2,12 +2,13 @@ import { Router } from 'express';
 import { and, asc, desc, eq, isNull, isNotNull, inArray, sql } from 'drizzle-orm';
 import type { PgSelect } from 'drizzle-orm/pg-core';
 import { db } from '../db/client.js';
-import { notes, noteLabels, labels, attachments, type ChecklistItem } from '../db/schema.js';
+import { notes, noteLabels, labels, attachments } from '../db/tables.js';
+import type { ChecklistItem } from '../db/schema.js';
 import { requireAuth } from '../middleware/session.js';
 import { attachmentToApi, deleteAttachmentFilesForNotes, streamToBuffer } from '../lib/attachments.js';
 import { VALID_COLORS } from '../lib/colors.js';
 import { parseBlocks, blocksFromLegacy, legacyFromBlocks, effectiveBlocks } from '../lib/blocks.js';
-import { computeVerifier, decryptBuffer, decryptString, deriveKey, encryptBuffer, encryptString, generateSalt, verifyKey } from '../lib/noteCrypto.js';
+import { computeVerifier, decryptBuffer, decryptString, deriveLockKey, encryptBuffer, encryptString, newLockSalt, verifyKey } from '../lib/noteCrypto.js';
 import { noteLockRateLimit } from '../middleware/rateLimit.js';
 import { storage } from '../storage/index.js';
 
@@ -95,7 +96,8 @@ notesRouter.get('/', async (req, res) => {
     const order = [desc(notes.pinned), desc(notes.position), desc(notes.updatedAt), asc(notes.id)];
     const paged = <T extends PgSelect>(query: T): T => {
       if (limit !== undefined) return query.limit(limit).offset(offset);
-      return offset > 0 ? query.offset(offset) : query;
+      // SQLite (D1) only accepts OFFSET after a LIMIT, so "the rest" is a limit nothing reaches.
+      return offset > 0 ? query.limit(Number.MAX_SAFE_INTEGER).offset(offset) : query;
     };
 
     const rows = await paged(
@@ -235,7 +237,7 @@ notesRouter.patch('/:id', async (req, res) => {
           res.status(401).json({ error: 'This note is locked. Enter its password to save changes.' });
           return;
         }
-        const key = await deriveKey(password, Buffer.from(current.lockSalt!, 'base64'));
+        const key = await deriveLockKey(password, current.lockSalt!);
         if (!verifyKey(key, Buffer.from(current.lockVerifier!, 'base64'))) {
           res.status(401).json({ error: 'Incorrect password.' });
           return;
@@ -309,6 +311,11 @@ notesRouter.patch('/:id', async (req, res) => {
 
 const MIN_LOCK_PASSWORD_LENGTH = 4;
 
+function lockAttachmentMaxBytes(): number | null {
+  const mb = Number(process.env.LOCK_ATTACHMENT_MAX_MB);
+  return Number.isFinite(mb) && mb > 0 ? mb * 1024 * 1024 : null;
+}
+
 notesRouter.post('/:id/lock', noteLockRateLimit, async (req, res) => {
   try {
     const { password, blocks, title } = (req.body ?? {}) as Record<string, unknown>;
@@ -330,8 +337,8 @@ notesRouter.post('/:id/lock', noteLockRateLimit, async (req, res) => {
       return;
     }
 
-    const salt = generateSalt();
-    const key = await deriveKey(password, salt);
+    const salt = newLockSalt();
+    const key = await deriveLockKey(password, salt);
     // A client locking a note it currently has open may have in-progress edits that were never
     // PATCHed (the modal only saves on close) -- accepting `blocks`/`title` here directly lets
     // "Lock" encrypt exactly what's on screen in one step, instead of racing a separate save.
@@ -341,6 +348,13 @@ notesRouter.post('/:id/lock', noteLockRateLimit, async (req, res) => {
     // Encrypt every attachment's file bytes in place under the same key -- a locked note's photos
     // and recordings need the same protection as its text, not just the blocks column.
     const attachmentRows = await db.select().from(attachments).where(eq(attachments.noteId, current.id));
+    // Encryption holds the whole file in memory and costs CPU per byte -- on Cloudflare (128MB, a
+    // few ms of CPU) large files can't be locked, so LOCK_ATTACHMENT_MAX_MB refuses them up front.
+    const maxLockBytes = lockAttachmentMaxBytes();
+    if (maxLockBytes && attachmentRows.some((a) => a.sizeBytes > maxLockBytes)) {
+      res.status(413).json({ error: `Notes with attachments over ${maxLockBytes / (1024 * 1024)}MB can't be locked on this server.` });
+      return;
+    }
     for (const attachment of attachmentRows) {
       const file = await storage.read(attachment.storageKey);
       if (!file) continue;
@@ -358,7 +372,7 @@ notesRouter.post('/:id/lock', noteLockRateLimit, async (req, res) => {
       .set({
         ...(typeof title === 'string' ? { title: title.slice(0, 300) } : {}),
         locked: true,
-        lockSalt: salt.toString('base64'),
+        lockSalt: salt,
         lockVerifier: computeVerifier(key).toString('base64'),
         lockIv: payload.iv,
         lockAuthTag: payload.authTag,
@@ -401,7 +415,7 @@ notesRouter.post('/:id/unlock', noteLockRateLimit, async (req, res) => {
       return;
     }
 
-    const key = await deriveKey(password, Buffer.from(current.lockSalt!, 'base64'));
+    const key = await deriveLockKey(password, current.lockSalt!);
     if (!verifyKey(key, Buffer.from(current.lockVerifier!, 'base64'))) {
       res.status(401).json({ error: 'Incorrect password.' });
       return;
@@ -446,7 +460,7 @@ notesRouter.post('/:id/unlock-attachment/:attachmentId', noteLockRateLimit, asyn
       res.status(400).json({ error: 'Password is required.' });
       return;
     }
-    const key = await deriveKey(password, Buffer.from(current.lockSalt!, 'base64'));
+    const key = await deriveLockKey(password, current.lockSalt!);
     if (!verifyKey(key, Buffer.from(current.lockVerifier!, 'base64'))) {
       res.status(401).json({ error: 'Incorrect password.' });
       return;
@@ -499,7 +513,7 @@ notesRouter.post('/:id/remove-lock', noteLockRateLimit, async (req, res) => {
       return;
     }
 
-    const key = await deriveKey(password, Buffer.from(current.lockSalt!, 'base64'));
+    const key = await deriveLockKey(password, current.lockSalt!);
     if (!verifyKey(key, Buffer.from(current.lockVerifier!, 'base64'))) {
       res.status(401).json({ error: 'Incorrect password.' });
       return;

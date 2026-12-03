@@ -3,7 +3,7 @@ import { hashPassword, needsRehash, UnsupportedHashError, verifyPassword } from 
 import { isUniqueViolation } from '../db/errors.js';
 import { and, eq, ne } from 'drizzle-orm';
 import { db } from '../db/client.js';
-import { users, sessions } from '../db/schema.js';
+import { users, sessions } from '../db/tables.js';
 import {
   generateSessionToken,
   sessionExpiry,

@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { and, eq } from 'drizzle-orm';
 import { db } from '../db/client.js';
-import { labels } from '../db/schema.js';
+import { labels } from '../db/tables.js';
 import { isUniqueViolation } from '../db/errors.js';
 import { requireAuth } from '../middleware/session.js';
 import { VALID_COLORS } from '../lib/colors.js';

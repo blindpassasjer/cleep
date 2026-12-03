@@ -1,12 +1,13 @@
 import { Router } from 'express';
 import { and, asc, eq } from 'drizzle-orm';
 import { db } from '../db/client.js';
-import { attachments, notes } from '../db/schema.js';
+import { attachments, notes } from '../db/tables.js';
 import { requireAuth } from '../middleware/session.js';
 import { uploadRateLimit } from '../middleware/rateLimit.js';
 import { storage } from '../storage/index.js';
 import { Transform } from 'node:stream';
-import { attachmentToApi, checkRawUpload, sanitizeFilenameForPath } from '../lib/attachments.js';
+import { attachmentToApi, checkRawUpload } from '../lib/attachments.js';
+import { insertAttachment, newAttachmentKey, uploadRefusal } from '../lib/attachmentAccess.js';
 
 export const noteAttachmentsRouter = Router({ mergeParams: true });
 noteAttachmentsRouter.use(requireAuth);
@@ -58,20 +59,15 @@ noteAttachmentsRouter.post('/', uploadRateLimit, async (req, res) => {
       res.status(check.status).json({ error: check.error });
       return;
     }
-    if (!(await assertOwnsNote(req.userId!, noteId))) {
+    const refusal = await uploadRefusal(req.userId!, noteId);
+    if (refusal) {
       req.resume();
-      res.status(404).json({ error: 'Note not found.' });
-      return;
-    }
-    if (await isLocked(noteId)) {
-      req.resume();
-      res.status(403).json({ error: 'Unlock this note before adding attachments.' });
+      res.status(refusal.status).json({ error: refusal.error });
       return;
     }
     const { meta } = check;
-
-    const id = crypto.randomUUID();
-    const storageKey = `${req.userId}/${noteId}/${id}-${sanitizeFilenameForPath(meta.originalName)}`;
+    const key = newAttachmentKey(req.userId!, noteId, meta);
+    const { storageKey } = key;
 
     // Content-Length was checked above, but the body is counted too: a client that lies about it
     // must not be able to write more than the limit (or a short file under a full-size row).
@@ -95,20 +91,7 @@ noteAttachmentsRouter.post('/', uploadRateLimit, async (req, res) => {
       return;
     }
 
-    const [row] = await db
-      .insert(attachments)
-      .values({
-        id,
-        noteId,
-        userId: req.userId!,
-        kind: meta.kind,
-        originalName: meta.originalName,
-        storageKey,
-        mimeType: meta.mimeType,
-        sizeBytes: meta.sizeBytes,
-        waveformPeaks: meta.waveformPeaks,
-      })
-      .returning();
+    const row = await insertAttachment(req.userId!, noteId, meta, key);
 
     res.status(201).json({ attachment: attachmentToApi(row) });
   } catch (err) {

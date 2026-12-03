@@ -1,0 +1,21 @@
+# Response headers for static files on Cloudflare Workers (static assets read this file; Docker
+# serves the frontend through Express instead). The /* block must match securityHeaderList() in
+# server/middleware/securityHeaders.ts -- test/security.test.ts checks.
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https: http: blob: data:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
+  Permissions-Policy: camera=(self), microphone=(self), geolocation=(), payment=(), usb=()
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Resource-Policy: same-origin
+  X-Permitted-Cross-Domain-Policies: none
+  Strict-Transport-Security: max-age=15552000; includeSubDomains
+
+# A stale index.html or service worker keeps an installed PWA on the old build (see server/app.ts).
+/
+  Cache-Control: no-cache
+/index.html
+  Cache-Control: no-cache
+/sw.js
+  Cache-Control: no-cache

@@ -8,3 +8,7 @@ data
 
 # Graphify code-graph cache (local tool output)
 graphify-out/
+
+# Cloudflare (wrangler) local state and secrets
+.wrangler/
+.dev.vars

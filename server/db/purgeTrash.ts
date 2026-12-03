@@ -1,6 +1,6 @@
 import { and, inArray, isNotNull, lt } from 'drizzle-orm';
 import { db } from './client.js';
-import { notes } from './schema.js';
+import { notes } from './tables.js';
 import { chunk, deleteAttachmentFilesForNotes } from '../lib/attachments.js';
 
 const PURGE_BATCH_SIZE = 270;
