@@ -6,6 +6,7 @@ import { setDb, type Db } from '../../server/db/client.js';
 import { switchToSqliteTables } from '../../server/db/tables.js';
 import { setStorage } from '../../server/storage/index.js';
 import { createR2StorageAdapter, type R2BucketLike } from '../../server/cloudflare/r2Storage.js';
+import { applyD1Migrations, type D1Like as MigratorD1 } from '../../server/cloudflare/d1Migrator.js';
 
 // TEST_DB=d1: the same supertest suite, but the server talks to a local D1 database and R2 bucket
 // (miniflare, through wrangler's getPlatformProxy) with the SQLite schema -- the Cloudflare data
@@ -29,13 +30,13 @@ export async function installD1(): Promise<{ reset: () => Promise<void>; dispose
   });
   const { DB, ATTACHMENTS } = proxy.env;
 
-  const files = fs.readdirSync(migrationsDir).filter((f) => f.endsWith('.sql')).sort();
-  for (const file of files) {
-    const statements = fs.readFileSync(path.join(migrationsDir, file), 'utf8').split('--> statement-breakpoint');
-    for (const statement of statements) {
-      if (statement.trim()) await DB.prepare(statement).run();
-    }
-  }
+  // The same migrator the Worker runs on its first request.
+  const migrations = fs
+    .readdirSync(migrationsDir)
+    .filter((f) => f.endsWith('.sql'))
+    .sort()
+    .map((name) => ({ name, sql: fs.readFileSync(path.join(migrationsDir, name), 'utf8') }));
+  await applyD1Migrations(DB as unknown as MigratorD1, migrations);
 
   setDb(drizzle(DB as never) as unknown as Db);
   switchToSqliteTables();

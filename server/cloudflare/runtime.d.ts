@@ -21,3 +21,9 @@ declare class FixedLengthStream extends TransformStream<Uint8Array, Uint8Array> 
 interface ExecutionContext {
   waitUntil(promise: Promise<unknown>): void;
 }
+
+// Wrangler bundles .sql files as text (the D1 migrations the Worker applies itself).
+declare module '*.sql' {
+  const text: string;
+  export default text;
+}
