@@ -1,0 +1,7 @@
+// Bindings for running the server test suite against local D1 + R2 (TEST_DB=d1 npm test).
+{
+  "name": "cleep-test",
+  "compatibility_date": "2026-11-01",
+  "d1_databases": [{ "binding": "DB", "database_name": "cleep-test", "database_id": "00000000-0000-0000-0000-000000000000" }],
+  "r2_buckets": [{ "binding": "ATTACHMENTS", "bucket_name": "cleep-test" }]
+}

@@ -1,0 +1,6 @@
+# Local secrets for `npm run cf:dev` (copy to .dev.vars, which git ignores).
+SESSION_SECRET=change-me-to-a-long-random-string
+ADMIN_EMAIL=admin@example.com
+ADMIN_PASSWORD=change-me-please
+# wrangler dev serves plain http://localhost
+COOKIE_SECURE=false

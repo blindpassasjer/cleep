@@ -1,14 +1,16 @@
 import { Router } from 'express';
-import { and, asc, desc, eq, isNull, isNotNull, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, isNull, isNotNull, inArray, sql } from 'drizzle-orm';
+import type { PgSelect } from 'drizzle-orm/pg-core';
 import { db } from '../db/client.js';
-import { notes, noteLabels, labels, attachments, type ChecklistItem } from '../db/schema.js';
+import { notes, noteLabels, labels, attachments } from '../db/tables.js';
+import type { ChecklistItem } from '../db/schema.js';
 import { requireAuth } from '../middleware/session.js';
 import { attachmentToApi, deleteAttachmentFilesForNotes, streamToBuffer } from '../lib/attachments.js';
 import { VALID_COLORS } from '../lib/colors.js';
 import { parseBlocks, blocksFromLegacy, legacyFromBlocks, effectiveBlocks } from '../lib/blocks.js';
-import { computeVerifier, decryptBuffer, decryptString, deriveKey, encryptBuffer, encryptString, generateSalt, verifyKey } from '../lib/noteCrypto.js';
+import { computeVerifier, decryptBuffer, decryptString, deriveLockKey, encryptBuffer, encryptString, newLockSalt, verifyKey } from '../lib/noteCrypto.js';
 import { noteLockRateLimit } from '../middleware/rateLimit.js';
-import { localStorageAdapter } from '../storage/localStorageAdapter.js';
+import { storage } from '../storage/index.js';
 
 const MAX_ITEMS = 300;
 
@@ -31,6 +33,7 @@ export const notesRouter = Router();
 notesRouter.use(requireAuth);
 
 const MAX_PAGE_SIZE = 200;
+const MAX_LABEL_FILTERS = 50;
 
 notesRouter.get('/', async (req, res) => {
   try {
@@ -38,9 +41,9 @@ notesRouter.get('/', async (req, res) => {
     const filters = [eq(notes.userId, req.userId!)];
 
     const labelParam = req.query.label;
-    const labelIds = (Array.isArray(labelParam) ? labelParam : labelParam !== undefined ? [labelParam] : []).filter(
-      (v): v is string => typeof v === 'string' && v.length > 0,
-    );
+    const labelIds = (Array.isArray(labelParam) ? labelParam : labelParam !== undefined ? [labelParam] : [])
+      .filter((v): v is string => typeof v === 'string' && v.length > 0)
+      .slice(0, MAX_LABEL_FILTERS);
     const labelMatch = req.query.labelMatch === 'all' ? 'all' : 'any';
 
     const rawLimit = Number(req.query.limit);
@@ -51,35 +54,30 @@ notesRouter.get('/', async (req, res) => {
     if (labelIds.length > 0) {
       // Only filter by labels the caller actually owns -- a foreign id would otherwise silently
       // narrow the result to nothing.
-      const ownedFlags = await Promise.all(labelIds.map((id) => assertOwnsLabel(req.userId!, id)));
-      const ownedIds = labelIds.filter((_, i) => ownedFlags[i]);
+      const ownedRows = await db
+        .select({ id: labels.id })
+        .from(labels)
+        .where(and(eq(labels.userId, req.userId!), inArray(labels.id, labelIds)));
+      const ownedIds = ownedRows.map((r) => r.id);
       if (ownedIds.length === 0) {
         res.json({ notes: [] });
         return;
       }
-      const labeledRows = await db
-        .select({ noteId: noteLabels.noteId, labelId: noteLabels.labelId })
+      // Matched in SQL rather than by collecting note ids first: an IN list with one parameter per
+      // note would break past D1's 100-parameter limit for anyone with a big library.
+      const matching = db
+        .select({ noteId: noteLabels.noteId })
         .from(noteLabels)
-        .where(inArray(noteLabels.labelId, ownedIds));
-
-      let matchingNoteIds: string[];
-      if (labelMatch === 'all') {
-        const labelsByNote = new Map<string, Set<string>>();
-        for (const r of labeledRows) {
-          const set = labelsByNote.get(r.noteId) ?? new Set<string>();
-          set.add(r.labelId);
-          labelsByNote.set(r.noteId, set);
-        }
-        matchingNoteIds = [...labelsByNote].filter(([, set]) => set.size === ownedIds.length).map(([id]) => id);
-      } else {
-        matchingNoteIds = [...new Set(labeledRows.map((r) => r.noteId))];
-      }
-
-      if (matchingNoteIds.length === 0) {
-        res.json({ notes: [] });
-        return;
-      }
-      filters.push(inArray(notes.id, matchingNoteIds), isNull(notes.trashedAt), eq(notes.archived, false));
+        .where(inArray(noteLabels.labelId, ownedIds))
+        .groupBy(noteLabels.noteId);
+      filters.push(
+        inArray(
+          notes.id,
+          labelMatch === 'all' ? matching.having(sql`count(distinct ${noteLabels.labelId}) = ${ownedIds.length}`) : matching,
+        ),
+        isNull(notes.trashedAt),
+        eq(notes.archived, false),
+      );
     } else if (view === 'trash') {
       filters.push(isNotNull(notes.trashedAt));
     } else if (view === 'recordings') {
@@ -94,22 +92,39 @@ notesRouter.get('/', async (req, res) => {
       }
     }
 
-    const baseQuery = db
-      .select()
-      .from(notes)
-      .where(and(...filters))
-      .orderBy(desc(notes.pinned), desc(notes.position), desc(notes.updatedAt));
-    const rows =
-      limit !== undefined
-        ? await baseQuery.limit(limit).offset(offset)
-        : offset > 0
-          ? await baseQuery.offset(offset)
-          : await baseQuery;
+    // `id` last makes the order total, so the paged id subquery below picks exactly these rows.
+    const order = [desc(notes.pinned), desc(notes.position), desc(notes.updatedAt), asc(notes.id)];
+    const paged = <T extends PgSelect>(query: T): T => {
+      if (limit !== undefined) return query.limit(limit).offset(offset);
+      // SQLite (D1) only accepts OFFSET after a LIMIT, so "the rest" is a limit nothing reaches.
+      return offset > 0 ? query.limit(Number.MAX_SAFE_INTEGER).offset(offset) : query;
+    };
 
-    const noteIds = rows.map((r) => r.id);
-    const labelRows = noteIds.length
-      ? await db.select().from(noteLabels).where(inArray(noteLabels.noteId, noteIds))
-      : [];
+    const rows = await paged(
+      db
+        .select()
+        .from(notes)
+        .where(and(...filters))
+        .orderBy(...order)
+        .$dynamic(),
+    );
+
+    // Labels and attachments for exactly this page, selected through the same filtered/paged note
+    // query as a subquery (again: no per-note parameter list).
+    const pageIds = paged(
+      db
+        .select({ id: notes.id })
+        .from(notes)
+        .where(and(...filters))
+        .orderBy(...order)
+        .$dynamic(),
+    );
+    const [labelRows, attachmentRows] = rows.length
+      ? await Promise.all([
+          db.select().from(noteLabels).where(inArray(noteLabels.noteId, pageIds)),
+          db.select().from(attachments).where(inArray(attachments.noteId, pageIds)).orderBy(asc(attachments.createdAt)),
+        ])
+      : [[], []];
 
     const labelsByNote = new Map<string, string[]>();
     for (const lr of labelRows) {
@@ -117,10 +132,6 @@ notesRouter.get('/', async (req, res) => {
       list.push(lr.labelId);
       labelsByNote.set(lr.noteId, list);
     }
-
-    const attachmentRows = noteIds.length
-      ? await db.select().from(attachments).where(inArray(attachments.noteId, noteIds)).orderBy(asc(attachments.createdAt))
-      : [];
 
     const attachmentsByNote = new Map<string, ReturnType<typeof attachmentToApi>[]>();
     for (const ar of attachmentRows) {
@@ -226,7 +237,7 @@ notesRouter.patch('/:id', async (req, res) => {
           res.status(401).json({ error: 'This note is locked. Enter its password to save changes.' });
           return;
         }
-        const key = await deriveKey(password, Buffer.from(current.lockSalt!, 'base64'));
+        const key = await deriveLockKey(password, current.lockSalt!);
         if (!verifyKey(key, Buffer.from(current.lockVerifier!, 'base64'))) {
           res.status(401).json({ error: 'Incorrect password.' });
           return;
@@ -300,6 +311,11 @@ notesRouter.patch('/:id', async (req, res) => {
 
 const MIN_LOCK_PASSWORD_LENGTH = 4;
 
+function lockAttachmentMaxBytes(): number | null {
+  const mb = Number(process.env.LOCK_ATTACHMENT_MAX_MB);
+  return Number.isFinite(mb) && mb > 0 ? mb * 1024 * 1024 : null;
+}
+
 notesRouter.post('/:id/lock', noteLockRateLimit, async (req, res) => {
   try {
     const { password, blocks, title } = (req.body ?? {}) as Record<string, unknown>;
@@ -321,8 +337,8 @@ notesRouter.post('/:id/lock', noteLockRateLimit, async (req, res) => {
       return;
     }
 
-    const salt = generateSalt();
-    const key = await deriveKey(password, salt);
+    const salt = newLockSalt();
+    const key = await deriveLockKey(password, salt);
     // A client locking a note it currently has open may have in-progress edits that were never
     // PATCHed (the modal only saves on close) -- accepting `blocks`/`title` here directly lets
     // "Lock" encrypt exactly what's on screen in one step, instead of racing a separate save.
@@ -332,12 +348,19 @@ notesRouter.post('/:id/lock', noteLockRateLimit, async (req, res) => {
     // Encrypt every attachment's file bytes in place under the same key -- a locked note's photos
     // and recordings need the same protection as its text, not just the blocks column.
     const attachmentRows = await db.select().from(attachments).where(eq(attachments.noteId, current.id));
+    // Encryption holds the whole file in memory and costs CPU per byte -- on Cloudflare (128MB, a
+    // few ms of CPU) large files can't be locked, so LOCK_ATTACHMENT_MAX_MB refuses them up front.
+    const maxLockBytes = lockAttachmentMaxBytes();
+    if (maxLockBytes && attachmentRows.some((a) => a.sizeBytes > maxLockBytes)) {
+      res.status(413).json({ error: `Notes with attachments over ${maxLockBytes / (1024 * 1024)}MB can't be locked on this server.` });
+      return;
+    }
     for (const attachment of attachmentRows) {
-      const file = await localStorageAdapter.read(attachment.storageKey);
+      const file = await storage.read(attachment.storageKey);
       if (!file) continue;
       const plaintext = await streamToBuffer(file.stream);
       const { iv, ciphertext, authTag } = encryptBuffer(key, plaintext);
-      await localStorageAdapter.save(attachment.storageKey, ciphertext);
+      await storage.save(attachment.storageKey, ciphertext);
       await db
         .update(attachments)
         .set({ encIv: iv.toString('base64'), encAuthTag: authTag.toString('base64') })
@@ -349,7 +372,7 @@ notesRouter.post('/:id/lock', noteLockRateLimit, async (req, res) => {
       .set({
         ...(typeof title === 'string' ? { title: title.slice(0, 300) } : {}),
         locked: true,
-        lockSalt: salt.toString('base64'),
+        lockSalt: salt,
         lockVerifier: computeVerifier(key).toString('base64'),
         lockIv: payload.iv,
         lockAuthTag: payload.authTag,
@@ -392,7 +415,7 @@ notesRouter.post('/:id/unlock', noteLockRateLimit, async (req, res) => {
       return;
     }
 
-    const key = await deriveKey(password, Buffer.from(current.lockSalt!, 'base64'));
+    const key = await deriveLockKey(password, current.lockSalt!);
     if (!verifyKey(key, Buffer.from(current.lockVerifier!, 'base64'))) {
       res.status(401).json({ error: 'Incorrect password.' });
       return;
@@ -437,7 +460,7 @@ notesRouter.post('/:id/unlock-attachment/:attachmentId', noteLockRateLimit, asyn
       res.status(400).json({ error: 'Password is required.' });
       return;
     }
-    const key = await deriveKey(password, Buffer.from(current.lockSalt!, 'base64'));
+    const key = await deriveLockKey(password, current.lockSalt!);
     if (!verifyKey(key, Buffer.from(current.lockVerifier!, 'base64'))) {
       res.status(401).json({ error: 'Incorrect password.' });
       return;
@@ -452,7 +475,7 @@ notesRouter.post('/:id/unlock-attachment/:attachmentId', noteLockRateLimit, asyn
       res.status(404).json({ error: 'Attachment not found.' });
       return;
     }
-    const file = await localStorageAdapter.read(attachment.storageKey);
+    const file = await storage.read(attachment.storageKey);
     if (!file) {
       res.status(404).json({ error: 'Attachment file not found.' });
       return;
@@ -490,7 +513,7 @@ notesRouter.post('/:id/remove-lock', noteLockRateLimit, async (req, res) => {
       return;
     }
 
-    const key = await deriveKey(password, Buffer.from(current.lockSalt!, 'base64'));
+    const key = await deriveLockKey(password, current.lockSalt!);
     if (!verifyKey(key, Buffer.from(current.lockVerifier!, 'base64'))) {
       res.status(401).json({ error: 'Incorrect password.' });
       return;
@@ -507,11 +530,11 @@ notesRouter.post('/:id/remove-lock', noteLockRateLimit, async (req, res) => {
     const attachmentRows = await db.select().from(attachments).where(eq(attachments.noteId, current.id));
     for (const attachment of attachmentRows) {
       if (!attachment.encIv || !attachment.encAuthTag) continue;
-      const file = await localStorageAdapter.read(attachment.storageKey);
+      const file = await storage.read(attachment.storageKey);
       if (!file) continue;
       const ciphertext = await streamToBuffer(file.stream);
       const plaintext = decryptBuffer(key, Buffer.from(attachment.encIv, 'base64'), ciphertext, Buffer.from(attachment.encAuthTag, 'base64'));
-      await localStorageAdapter.save(attachment.storageKey, plaintext);
+      await storage.save(attachment.storageKey, plaintext);
       await db.update(attachments).set({ encIv: null, encAuthTag: null }).where(eq(attachments.id, attachment.id));
     }
 

@@ -1,0 +1,46 @@
+// Cloudflare Workers deployment (free plan). Setup and deploy steps: docs/cloudflare.md.
+// Docker/Node doesn't read this file.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "cleep",
+  "main": "server/worker.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+
+  // The built frontend (npm run build). Only /api/* runs the Worker; every other path is a static
+  // file, or index.html for the single-page app's own routes. public/_headers sets their headers.
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+
+  // Created automatically on the first `wrangler deploy` (IDs are written back here).
+  "d1_databases": [{ "binding": "DB", "database_name": "cleep", "migrations_dir": "server/db/migrations-sqlite" }],
+  "r2_buckets": [{ "binding": "ATTACHMENTS", "bucket_name": "cleep-attachments" }],
+
+  // Same ceilings as the Node defaults, per minute. namespace_id is any number unique to your account.
+  "ratelimits": [
+    { "name": "RL_AUTH", "namespace_id": "4201", "simple": { "limit": 20, "period": 60 } },
+    { "name": "RL_UPLOAD", "namespace_id": "4202", "simple": { "limit": 60, "period": 60 } },
+    { "name": "RL_NOTE_LOCK", "namespace_id": "4203", "simple": { "limit": 20, "period": 60 } },
+    { "name": "RL_LINK_PREVIEW", "namespace_id": "4204", "simple": { "limit": 300, "period": 60 } }
+  ],
+
+  // Hourly: permanently delete notes that have been in the trash for over 7 days.
+  "triggers": { "crons": ["0 * * * *"] },
+
+  // The native bcrypt module can't load in a Worker; passwords use PBKDF2 there (server/lib/password.ts).
+  "alias": { "bcrypt": "./server/cloudflare/bcryptStub.ts" },
+
+  // Defaults also live in server/worker.ts. Secrets (SESSION_SECRET, ADMIN_EMAIL, ADMIN_PASSWORD)
+  // are set with `wrangler secret put`, never here.
+  "vars": {
+    "PASSWORD_HASH": "pbkdf2",
+    "CLIENT_IP_HEADER": "cf-connecting-ip",
+    "COOKIE_SECURE": "true",
+    "LOCK_ATTACHMENT_MAX_MB": "8"
+  },
+
+  "observability": { "enabled": true }
+}

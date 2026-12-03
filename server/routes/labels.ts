@@ -1,18 +1,11 @@
 import { Router } from 'express';
 import { and, eq } from 'drizzle-orm';
 import { db } from '../db/client.js';
-import { labels } from '../db/schema.js';
+import { labels } from '../db/tables.js';
+import { isUniqueViolation } from '../db/errors.js';
 import { requireAuth } from '../middleware/session.js';
 import { VALID_COLORS } from '../lib/colors.js';
 
-const UNIQUE_VIOLATION = '23505';
-function isUniqueViolation(err: unknown): boolean {
-  // drizzle can surface the driver error directly or wrapped under `.cause`.
-  for (let e: unknown = err; e && typeof e === 'object'; e = (e as { cause?: unknown }).cause) {
-    if ((e as { code?: string }).code === UNIQUE_VIOLATION) return true;
-  }
-  return false;
-}
 
 export const labelsRouter = Router();
 labelsRouter.use(requireAuth);

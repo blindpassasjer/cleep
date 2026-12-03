@@ -78,6 +78,13 @@
       "when": 1789731619615,
       "tag": "0010_high_captain_universe",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796282861561,
+      "tag": "0011_add_query_indexes",
+      "breakpoints": true
     }
   ]
 }

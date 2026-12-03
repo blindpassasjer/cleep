@@ -105,3 +105,12 @@ export type View =
   | { kind: 'archive' }
   | { kind: 'trash' }
   | { kind: 'label'; ids: string[]; names: string[]; match: 'any' | 'all' };
+
+/** GET /api/export/data -- everything the browser needs to build an export .zip. */
+export interface ExportData {
+  manifest: { format: number; app: 'cleep'; exportedAt: string };
+  notes: (Pick<Note, 'id' | 'title' | 'content' | 'isChecklist' | 'items' | 'blocks' | 'color' | 'pinned' | 'archived' | 'isRecording' | 'locked' | 'trashedAt' | 'createdAt' | 'updatedAt' | 'labelIds'> & {
+    attachments: { id: string; kind: AttachmentKind; originalName: string; mimeType: string; sizeBytes: number; path: string; url: string }[];
+  })[];
+  labels: { id: string; name: string; color: string }[];
+}

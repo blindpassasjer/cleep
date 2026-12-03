@@ -2,11 +2,11 @@ import { Router } from 'express';
 import { once } from 'node:events';
 import { eq } from 'drizzle-orm';
 import { db } from '../db/client.js';
-import { linkPreviews } from '../db/schema.js';
+import { linkPreviews } from '../db/tables.js';
 import type { Readable } from 'node:stream';
 import { requireAuth } from '../middleware/session.js';
-import { assertPublicUrl, SsrfError, type SafeTarget } from '../lib/ssrf.js';
-import { httpGet } from '../lib/httpGet.js';
+import { SsrfError, type SafeTarget } from '../lib/ssrf.js';
+import { outbound } from '../lib/outbound.js';
 
 export const linkPreviewRouter = Router();
 linkPreviewRouter.use(requireAuth);
@@ -281,13 +281,13 @@ async function fetchHtml(start: SafeTarget): Promise<{ html: string; finalUrl: s
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
     try {
-      const res = await httpGet(target.url, target.address, controller.signal);
+      const res = await outbound.get(target.url, target.address, controller.signal);
 
       if (res.status >= 300 && res.status < 400) {
         res.body.resume(); // drain so the socket can be reused/closed
         if (!res.location) return null;
         // Re-validate (and re-pin) every redirect hop -- a public URL can 302 to an internal one.
-        target = await assertPublicUrl(new URL(res.location, target.url).toString());
+        target = await outbound.resolve(new URL(res.location, target.url).toString());
         continue;
       }
 
@@ -346,12 +346,12 @@ function toClient(preview: PreviewApi | null): PreviewApi | null {
 async function fetchImage(start: SafeTarget, signal: AbortSignal): Promise<{ body: Readable; type: string } | null> {
   let target = start;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    const res = await httpGet(target.url, target.address, signal);
+    const res = await outbound.get(target.url, target.address, signal);
 
     if (res.status >= 300 && res.status < 400) {
       res.body.resume();
       if (!res.location) return null;
-      target = await assertPublicUrl(new URL(res.location, target.url).toString());
+      target = await outbound.resolve(new URL(res.location, target.url).toString());
       continue;
     }
     if (res.status < 200 || res.status >= 300) {
@@ -386,7 +386,7 @@ linkPreviewRouter.get('/image', async (req, res) => {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), IMAGE_TIMEOUT_MS);
   try {
-    const target = await assertPublicUrl(raw);
+    const target = await outbound.resolve(raw);
     const img = await fetchImage(target, controller.signal);
     if (!img) {
       res.status(502).end();
@@ -442,7 +442,7 @@ linkPreviewRouter.get('/', async (req, res) => {
     let preview: PreviewApi | null = null;
     let retrieved = false;
     try {
-      const target = await assertPublicUrl(url);
+      const target = await outbound.resolve(url);
       const fetched = await fetchHtml(target);
       if (fetched) {
         retrieved = true;

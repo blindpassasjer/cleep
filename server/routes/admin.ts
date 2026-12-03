@@ -1,22 +1,17 @@
-import crypto from 'node:crypto';
 import { Router } from 'express';
-import bcrypt from 'bcrypt';
-import { eq, sql } from 'drizzle-orm';
+import { hashPassword } from '../lib/password.js';
+import { count, eq } from 'drizzle-orm';
 import { db } from '../db/client.js';
-import { users, notes, sessions } from '../db/schema.js';
+import { users, notes, sessions } from '../db/tables.js';
+import { isUniqueViolation } from '../db/errors.js';
 import { requireAuth, requireAdmin } from '../middleware/session.js';
 import { getRegistrationOpen, setRegistrationOpen } from '../lib/settings.js';
-import { deleteAttachmentFilesForNotes } from '../lib/attachments.js';
+import { deleteAttachmentFilesForUser } from '../lib/attachments.js';
 
-const BCRYPT_ROUNDS = 12;
-
-const UNIQUE_VIOLATION = '23505';
-function isUniqueViolation(err: unknown): boolean {
-  // drizzle can surface the driver error directly or wrapped under `.cause`.
-  for (let e: unknown = err; e && typeof e === 'object'; e = (e as { cause?: unknown }).cause) {
-    if ((e as { code?: string }).code === UNIQUE_VIOLATION) return true;
-  }
-  return false;
+/** A URL-safe random temp password the admin passes to the user out-of-band. */
+function randomTempPassword(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(12));
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
 export const adminRouter = Router();
@@ -25,7 +20,7 @@ adminRouter.use(requireAuth, requireAdmin);
 adminRouter.get('/users', async (_req, res) => {
   try {
     const userRows = await db.select().from(users).orderBy(users.createdAt);
-    const noteCounts = await db.select({ userId: notes.userId, count: sql<number>`count(*)::int` }).from(notes).groupBy(notes.userId);
+    const noteCounts = await db.select({ userId: notes.userId, count: count() }).from(notes).groupBy(notes.userId);
     const countByUser = new Map(noteCounts.map((row) => [row.userId, row.count]));
 
     res.json({
@@ -62,7 +57,7 @@ adminRouter.post('/users', async (req, res) => {
     }
     const resolvedRole = role === 'admin' ? 'admin' : 'user';
 
-    const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+    const passwordHash = await hashPassword(password);
     const emailLower = email.trim().toLowerCase();
     const [row] = await db
       .insert(users)
@@ -112,8 +107,7 @@ adminRouter.delete('/users/:id', async (req, res) => {
     // Attachment files live on disk, not in the DB, so they don't disappear via the users->notes
     // cascade below -- clean them up first, the same way a direct note delete does (see
     // deleteAttachmentFilesForNotes's own doc comment).
-    const userNotes = await db.select({ id: notes.id }).from(notes).where(eq(notes.userId, req.params.id));
-    await deleteAttachmentFilesForNotes(userNotes.map((n) => n.id));
+    await deleteAttachmentFilesForUser(req.params.id);
 
     await db.delete(users).where(eq(users.id, req.params.id));
     res.json({ ok: true });
@@ -154,7 +148,7 @@ adminRouter.patch('/users/:id', async (req, res) => {
       return;
     }
     const [countRow] = await db
-      .select({ count: sql<number>`count(*)::int` })
+      .select({ count: count() })
       .from(notes)
       .where(eq(notes.userId, row.id));
     res.json({
@@ -183,8 +177,7 @@ adminRouter.post('/users/:id/password', async (req, res) => {
     let password: string;
     let generated = false;
     if (newPassword === undefined || newPassword === null || newPassword === '') {
-      // A URL-safe random temp password the admin passes to the user out-of-band.
-      password = crypto.randomBytes(12).toString('base64url');
+      password = randomTempPassword();
       generated = true;
     } else if (typeof newPassword !== 'string' || newPassword.length < 8) {
       res.json({ ok: false, error: 'Password must be at least 8 characters.' });
@@ -193,7 +186,7 @@ adminRouter.post('/users/:id/password', async (req, res) => {
       password = newPassword;
     }
 
-    const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+    const passwordHash = await hashPassword(password);
     await db.update(users).set({ passwordHash }).where(eq(users.id, req.params.id));
     // Force every existing session for this user to re-authenticate.
     await db.delete(sessions).where(eq(sessions.userId, req.params.id));
