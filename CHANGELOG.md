@@ -7,8 +7,9 @@ All notable changes to Cleep are documented here. This project adheres to
 
 ### Added
 
-- Cleep can be deployed on Cloudflare's free plan (Workers, D1, R2) as well as Docker. See
-  [docs/cloudflare.md](docs/cloudflare.md).
+- Cleep can be deployed on Cloudflare's free plan (Workers, D1, Durable Objects; R2 optional) as
+  well as Docker, without a payment method on the account. See [docs/cloudflare.md](docs/cloudflare.md).
+- `ATTACHMENT_MAX_MB` lowers the upload cap (25 MB on Cloudflare without R2).
 - `PASSWORD_HASH=pbkdf2` hashes passwords and derives note-lock keys with PBKDF2-SHA256
   (the Cloudflare default). Stored hashes record their scheme, and logins re-hash to the
   configured one.
