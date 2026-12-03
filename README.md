@@ -181,13 +181,17 @@ just run `npm run dev`.
 ### Tests
 
 ```sh
-DATABASE_URL_TEST=postgres://cleep:cleep@localhost:5432/cleep_test npm test
+npm run test:web                 # frontend: jsdom, no database needed
+DATABASE_URL_TEST=postgres://cleep:cleep@localhost:5432/cleep_test npm test   # everything
 ```
 
-`npm test` runs the Vitest server-integration suite against a real Postgres (it creates and
-truncates tables itself — point `DATABASE_URL_TEST` at a throwaway database). CI
-([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs lint, both builds, and the tests
-against a Postgres service container on every push and PR.
+Tests are split into two Vitest projects. `web` covers the frontend (block and checklist editors,
+hooks, the HTML sanitizer and other `src/lib` helpers, and the demo's mock API) with Testing
+Library under jsdom; its tests live next to the code as `src/**/*.test.{ts,tsx}`. `server` is the
+integration suite in `test/`, which runs against a real Postgres (it creates and truncates tables
+itself — point `DATABASE_URL_TEST` at a throwaway database); run it alone with
+`npm run test:server`. CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs lint, both
+builds, and both test projects against a Postgres service container on every push and PR.
 
 ## Tech stack
 
