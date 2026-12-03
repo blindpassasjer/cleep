@@ -24,8 +24,8 @@
     "test:watch": "vitest",
     "test:d1": "TEST_DB=d1 vitest run",
     "db:generate:sqlite": "drizzle-kit generate --config drizzle.sqlite.config.ts",
-    "cf:dev": "npm run build && wrangler dev",
-    "cf:migrate": "wrangler d1 migrations apply cleep --remote",
+    "cf:dev": "npm run build && wrangler dev --var COOKIE_SECURE:false",
+    "cf:migrate": "wrangler d1 migrations apply DB --remote",
     "cf:deploy": "npm run build && wrangler deploy"
   },
   "dependencies": {
@@ -68,5 +68,18 @@
   },
   "overrides": {
     "iconv-lite": "0.6.3"
+  },
+  "cloudflare": {
+    "bindings": {
+      "SESSION_SECRET": {
+        "description": "Signs login sessions. Generate a long random string, e.g. `openssl rand -hex 32`."
+      },
+      "ADMIN_EMAIL": {
+        "description": "Email of the first admin account, created on the first request."
+      },
+      "ADMIN_PASSWORD": {
+        "description": "Password for that admin account. You can delete this secret after the first login."
+      }
+    }
   }
 }

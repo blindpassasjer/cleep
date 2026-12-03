@@ -16,9 +16,10 @@
   },
 
   // The Worker applies migrations itself on its first request (server/cloudflare/d1Migrations.ts).
-  // Deploying your own copy? Create a database (`npx wrangler d1 create cleep`) and put its ID here.
+  // No database_id on purpose: the first deploy creates the database in your account and links it
+  // (Wrangler's automatic provisioning). To use an existing database instead, add its "database_id".
   "d1_databases": [
-    { "binding": "DB", "database_name": "cleep", "database_id": "d33e72dc-4cf0-465a-9e6a-7e611a744e43", "migrations_dir": "server/db/migrations-sqlite" }
+    { "binding": "DB", "database_name": "cleep", "migrations_dir": "server/db/migrations-sqlite" }
   ],
 
   // Attachments live in a SQLite Durable Object per user (5 GB free, no card on the account).

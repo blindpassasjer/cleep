@@ -1,6 +1,6 @@
-# Local secrets for `npm run cf:dev` (copy to .dev.vars, which git ignores).
-SESSION_SECRET=change-me-to-a-long-random-string
-ADMIN_EMAIL=admin@example.com
-ADMIN_PASSWORD=change-me-please
-# wrangler dev serves plain http://localhost
-COOKIE_SECURE=false
+# Secrets for Cleep on Cloudflare. For `npm run cf:dev`, copy this to .dev.vars (git ignores it)
+# and fill in the values. In production, set them as secrets in the dashboard or with
+# `npx wrangler secret put <NAME>`.
+SESSION_SECRET=
+ADMIN_EMAIL=
+ADMIN_PASSWORD=
