@@ -57,7 +57,7 @@ export function createApp(): express.Express {
   app.use('/api/link-preview', linkPreviewRateLimit, linkPreviewRouter);
   app.use('/api/labels', labelsRouter);
   app.use('/api/attachments', attachmentFilesRouter);
-  // /api/export and /api/import/keep
+  // /api/export/data and /api/import/notes
   app.use('/api', dataTransferRouter);
 
   app.use((req, res, next) => {

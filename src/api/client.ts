@@ -1,4 +1,5 @@
-import type { AdminUser, Attachment, LinkPreview, Note, NoteBlock, NoteColor, Label, PublicUser, View } from '../types';
+import type { AdminUser, Attachment, ExportData, LinkPreview, Note, NoteBlock, NoteColor, Label, PublicUser, View } from '../types';
+import type { ImportNote } from '../lib/keepTakeout';
 import { mockApi } from './mockClient';
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
@@ -10,15 +11,6 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const data = await res.json();
   if (!res.ok) {
     throw new Error(data?.error ?? 'Request failed.');
-  }
-  return data as T;
-}
-
-async function upload<T>(path: string, formData: FormData): Promise<T> {
-  const res = await fetch(`/api${path}`, { method: 'POST', body: formData, credentials: 'same-origin' });
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(data?.error ?? 'Upload failed.');
   }
   return data as T;
 }
@@ -148,12 +140,9 @@ const realApi = {
   linkPreview: (url: string) =>
     request<{ preview: LinkPreview | null }>(`/link-preview?url=${encodeURIComponent(url)}`),
 
-  exportUrl: () => '/api/export',
-  importGoogleKeep: (file: File) => {
-    const formData = new FormData();
-    formData.append('file', file);
-    return upload<{ imported: number; skippedTrashed: number; errors: string[] }>('/import/keep', formData);
-  },
+  exportData: () => request<ExportData>('/export/data'),
+  importNotes: (notes: ImportNote[]) =>
+    request<{ noteIds: string[] }>('/import/notes', { method: 'POST', body: JSON.stringify({ notes }) }),
 };
 
 // The demo build (VITE_DEMO=true, used for the GitHub Pages deploy) has no server to talk to --

@@ -3,6 +3,7 @@ import { IconArrowLeft, IconArrowUpRight, IconMoon, IconSun } from './Icons';
 import { api } from '../api/client';
 import { resetDemoData } from '../api/mockClient';
 import { useDateFormat } from '../hooks/useDateFormat';
+import { exportAllData, importGoogleKeep } from '../lib/dataTransfer';
 import type { PublicUser } from '../types';
 
 interface Props {
@@ -70,6 +71,10 @@ export function SettingsPage({ user, onUserUpdate, onClose, onLogout, theme, onT
   const [importing, setImporting] = useState(false);
   const [importMessage, setImportMessage] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
+  const [importProgress, setImportProgress] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportProgress, setExportProgress] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   async function onImportFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -79,7 +84,7 @@ export function SettingsPage({ user, onUserUpdate, onClose, onLogout, theme, onT
     setImportMessage(null);
     setImportError(null);
     try {
-      const result = await api.importGoogleKeep(file);
+      const result = await importGoogleKeep(file, (done, total) => setImportProgress(total ? `${done} of ${total}` : null));
       const parts = [`Imported ${result.imported} note${result.imported === 1 ? '' : 's'}`];
       if (result.skippedTrashed) parts.push(`${result.skippedTrashed} trashed note${result.skippedTrashed === 1 ? '' : 's'} skipped`);
       if (result.errors.length) parts.push(`${result.errors.length} warning${result.errors.length === 1 ? '' : 's'}`);
@@ -89,6 +94,20 @@ export function SettingsPage({ user, onUserUpdate, onClose, onLogout, theme, onT
       setImportError(err instanceof Error ? err.message : 'Import failed. Please try again.');
     } finally {
       setImporting(false);
+      setImportProgress(null);
+    }
+  }
+
+  async function onExport() {
+    setExporting(true);
+    setExportError(null);
+    try {
+      await exportAllData((done, total) => setExportProgress(total ? `${done} of ${total} files` : null));
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : 'Export failed. Please try again.');
+    } finally {
+      setExporting(false);
+      setExportProgress(null);
     }
   }
 
@@ -195,21 +214,22 @@ export function SettingsPage({ user, onUserUpdate, onClose, onLogout, theme, onT
             (export your data with Google Takeout, then upload the <code>.zip</code> here).
           </p>
           <div className="settings-toggle-group settings-toggle-group-row">
-            <a className="settings-toggle settings-toggle-accent" href={api.exportUrl()}>
-              Export all data
-            </a>
+            <button type="button" className="settings-toggle settings-toggle-accent" disabled={exporting} onClick={onExport}>
+              {exporting ? `Exporting…${exportProgress ? ` ${exportProgress}` : ''}` : 'Export all data'}
+            </button>
             <button
               type="button"
               className="settings-toggle settings-toggle-accent"
               disabled={importing}
               onClick={() => importInputRef.current?.click()}
             >
-              {importing ? 'Importing…' : 'Import from Google Keep'}
+              {importing ? `Importing…${importProgress ? ` ${importProgress}` : ''}` : 'Import from Google Keep'}
             </button>
           </div>
           <input ref={importInputRef} type="file" accept=".zip,application/zip" hidden onChange={onImportFile} />
           {importMessage && <div className="settings-success">{importMessage}</div>}
           {importError && <div className="composer-error">{importError}</div>}
+          {exportError && <div className="composer-error">{exportError}</div>}
         </div>
       )}
 
