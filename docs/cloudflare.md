@@ -22,6 +22,30 @@ the main way to self-host; this is for when you'd rather not run a server at all
 
 ## First deploy
 
+### One click (Deploy to Cloudflare)
+
+Use the **Deploy to Cloudflare** button in the README. Cloudflare copies this repository to your
+GitHub account, creates the Worker, the D1 database and the Durable Object, and asks for the three
+secrets: `SESSION_SECRET` (a long random string, e.g. `openssl rand -hex 32`), `ADMIN_EMAIL` and
+`ADMIN_PASSWORD` (the first admin account). When the build finishes, open the `*.workers.dev` URL
+and log in with that email and password. Every push to your copy's `main` deploys again.
+
+### From the dashboard, connected to your fork (Workers Builds)
+
+1. Fork this repository.
+2. **Workers & Pages → Create → Import a repository**, pick your fork, and name the Worker `cleep`
+   (it must match `name` in `wrangler.jsonc`). Build command `npm run build`, deploy command
+   `npx wrangler deploy`. Turn off builds for non-production branches: a preview would share the
+   production database.
+3. After the first build, open the Worker's **Settings → Variables and Secrets** and add the three
+   secrets `SESSION_SECRET`, `ADMIN_EMAIL` and `ADMIN_PASSWORD` (see above).
+4. Open the `*.workers.dev` URL and log in with that email and password.
+
+The D1 database is created on the first deploy; `wrangler.jsonc` deliberately has no
+`database_id`. To use a database you already have, add its `database_id` there.
+
+### From your computer, with Wrangler
+
 ```sh
 npm install
 npx wrangler login
@@ -34,27 +58,29 @@ npx wrangler secret put ADMIN_PASSWORD    # created on the first request
 npm run cf:deploy
 ```
 
-`npm run cf:deploy` builds the frontend, deploys the Worker (creating the D1 database on the first
-run and writing its ID into `wrangler.jsonc`) and applies the database migrations.
+`npm run cf:deploy` builds the frontend, creates the D1 database if it doesn't exist yet (Wrangler
+writes its ID into `wrangler.jsonc`), and deploys the Worker. If `wrangler secret put` complains
+that the Worker doesn't exist yet, run `npm run cf:deploy` first and set the secrets afterwards.
 Wrangler prints the app's `*.workers.dev` URL. Log in with the admin email and password; you can
 remove those two secrets afterwards (`npx wrangler secret delete ADMIN_PASSWORD`).
 
-Commit the IDs Wrangler wrote into `wrangler.jsonc` so later deploys use the same resources.
+In every case the Worker applies database migrations itself on its first request, so nothing else
+needs D1 permissions.
 
-To deploy from GitHub instead, add `CLOUDFLARE_API_TOKEN` (the *Edit Cloudflare Workers*
-template plus D1 Edit) and `CLOUDFLARE_ACCOUNT_ID` as repository secrets and run the
-**Deploy to Cloudflare** workflow (`.github/workflows/deploy-cloudflare.yml`). Set the secrets
-above with Wrangler once first.
+There is also a manual **Deploy to Cloudflare** GitHub Actions workflow
+(`.github/workflows/deploy-cloudflare.yml`) that needs `CLOUDFLARE_API_TOKEN` (the *Edit
+Cloudflare Workers* template plus *D1: Edit*) and `CLOUDFLARE_ACCOUNT_ID` as repository secrets.
 
 ## Updating
 
-Pull the new version and run `npm run cf:deploy` again. Migrations only ever add to the schema.
+Push to `main` (Workers Builds) or run `npm run cf:deploy` again. New migrations are applied by the
+Worker on its first request; they only ever add to the schema.
 
 ## Running it locally
 
 ```sh
-cp .dev.vars.example .dev.vars   # local secrets for wrangler dev
-npm run cf:dev                   # build, migrate the local D1, start on http://localhost:8787
+cp .dev.vars.example .dev.vars   # then fill in the local secrets
+npm run cf:dev                   # build and start on http://localhost:8787
 ```
 
 `npm run test:d1` runs the server test suite against local D1 and R2 instead of Postgres.

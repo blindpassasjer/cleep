@@ -15,8 +15,12 @@
     "run_worker_first": ["/api/*"]
   },
 
-  // Created automatically on the first `wrangler deploy` (IDs are written back here).
-  "d1_databases": [{ "binding": "DB", "database_name": "cleep", "migrations_dir": "server/db/migrations-sqlite" }],
+  // The Worker applies migrations itself on its first request (server/cloudflare/d1Migrations.ts).
+  // No database_id on purpose: the first deploy creates the database in your account and links it
+  // (Wrangler's automatic provisioning). To use an existing database instead, add its "database_id".
+  "d1_databases": [
+    { "binding": "DB", "database_name": "cleep", "migrations_dir": "server/db/migrations-sqlite" }
+  ],
 
   // Attachments live in a SQLite Durable Object per user (5 GB free, no card on the account).
   // To use R2 instead (10 GB free, 100MB uploads, but Cloudflare wants a card on file), add
