@@ -7,6 +7,11 @@ declare module 'cloudflare:node' {
 
 declare module 'cloudflare:workers' {
   export const env: Record<string, unknown>;
+  export abstract class DurableObject {
+    protected ctx: unknown;
+    protected env: unknown;
+    constructor(ctx: unknown, env: unknown);
+  }
 }
 
 declare class FixedLengthStream extends TransformStream<Uint8Array, Uint8Array> {

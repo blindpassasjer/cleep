@@ -127,8 +127,8 @@ authentication.
 
 ## Deploy on Cloudflare (free plan)
 
-Don't want to run a server? Cleep also runs on Cloudflare's free plan: a Worker for the app, D1
-for the database and R2 for attachments. Set three secrets with Wrangler and run
+Don't want to run a server? Cleep also runs on Cloudflare's free plan, with no card needed: a
+Worker for the app, D1 for the database and Durable Objects for attachments. Set three secrets with Wrangler and run
 `npm run cf:deploy`. See **[docs/cloudflare.md](docs/cloudflare.md)** for the steps, the free-plan
 limits and how it differs from Docker.
 

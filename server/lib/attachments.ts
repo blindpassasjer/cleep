@@ -5,6 +5,12 @@ import { storage } from '../storage/index.js';
 
 export const ATTACHMENT_MAX_SIZE_BYTES = 100 * 1024 * 1024; // covers a short video/audio recording
 
+/** The upload cap: 100MB, or less where ATTACHMENT_MAX_MB says so (Cloudflare without R2 uses 25). */
+export function attachmentMaxSizeBytes(): number {
+  const mb = Number(process.env.ATTACHMENT_MAX_MB);
+  return Number.isFinite(mb) && mb > 0 ? Math.min(mb * 1024 * 1024, ATTACHMENT_MAX_SIZE_BYTES) : ATTACHMENT_MAX_SIZE_BYTES;
+}
+
 type AttachmentRow = typeof attachments.$inferSelect;
 export type AttachmentKind = 'image' | 'video' | 'audio';
 
@@ -28,7 +34,7 @@ export function kindFromMime(rawMimeType: string): AttachmentKind | null {
  * Worker's 128MB of memory. The file's name and (for recorded audio) waveform travel in headers:
  *
  *   Content-Type:      the file's MIME type
- *   Content-Length:    required, at most ATTACHMENT_MAX_SIZE_BYTES
+ *   Content-Length:    required, at most attachmentMaxSizeBytes()
  *   X-Filename:        encodeURIComponent(original name)
  *   X-Waveform-Peaks:  optional JSON array of 0..1 numbers
  */
@@ -58,8 +64,9 @@ export function checkRawUpload(headers: {
   if (!Number.isSafeInteger(sizeBytes) || sizeBytes <= 0) {
     return { ok: false, status: 411, error: 'No file provided.' };
   }
-  if (sizeBytes > ATTACHMENT_MAX_SIZE_BYTES) {
-    return { ok: false, status: 413, error: `File is too large. Maximum size is ${ATTACHMENT_MAX_SIZE_BYTES / (1024 * 1024)}MB.` };
+  const maxBytes = attachmentMaxSizeBytes();
+  if (sizeBytes > maxBytes) {
+    return { ok: false, status: 413, error: `File is too large. Maximum size is ${Math.round(maxBytes / (1024 * 1024))}MB.` };
   }
 
   let originalName = 'file';

@@ -17,7 +17,13 @@
 
   // Created automatically on the first `wrangler deploy` (IDs are written back here).
   "d1_databases": [{ "binding": "DB", "database_name": "cleep", "migrations_dir": "server/db/migrations-sqlite" }],
-  "r2_buckets": [{ "binding": "ATTACHMENTS", "bucket_name": "cleep-attachments" }],
+
+  // Attachments live in a SQLite Durable Object per user (5 GB free, no card on the account).
+  // To use R2 instead (10 GB free, 100MB uploads, but Cloudflare wants a card on file), add
+  //   "r2_buckets": [{ "binding": "ATTACHMENTS", "bucket_name": "cleep-attachments" }]
+  // -- the Worker prefers R2 whenever that binding exists. See docs/cloudflare.md.
+  "durable_objects": { "bindings": [{ "name": "FILES", "class_name": "FileStore" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FileStore"] }],
 
   // Same ceilings as the Node defaults, per minute. namespace_id is any number unique to your account.
   "ratelimits": [
