@@ -3,6 +3,31 @@
 All notable changes to Cleep are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- Cleep can be deployed on Cloudflare's free plan (Workers, D1, R2) as well as Docker. See
+  [docs/cloudflare.md](docs/cloudflare.md).
+- `PASSWORD_HASH=pbkdf2` hashes passwords and derives note-lock keys with PBKDF2-SHA256
+  (the Cloudflare default). Stored hashes record their scheme, and logins re-hash to the
+  configured one.
+
+### Changed
+
+- Export and Google Keep import now run in the browser: it builds or reads the `.zip` and talks
+  to two small JSON endpoints (`GET /api/export/data`, `POST /api/import/notes`), so large
+  libraries no longer have to fit in one server request.
+- Attachment uploads send the file as the raw request body (with `X-Filename`) instead of
+  multipart form data, and are streamed straight to storage. Downloads support HTTP range
+  requests, so videos and recordings can seek.
+- Label filters, paging and bulk deletes run in SQL without long parameter lists, and new
+  indexes speed up per-user queries (migration 0011).
+
+### Removed
+
+- The `archiver`, `unzipper` and `multer` dependencies.
+
 ## v0.4.4 — 2026-10-02
 
 ### Security

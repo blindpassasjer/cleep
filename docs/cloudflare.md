@@ -1,0 +1,101 @@
+# Deploying Cleep on Cloudflare (free plan)
+
+Cleep can run on Cloudflare's free plan as an alternative to Docker: one Worker serves the app,
+D1 holds the database, and R2 holds attachments. The Docker/Postgres setup is unchanged and stays
+the main way to self-host; this is for when you'd rather not run a server at all.
+
+| Piece | Docker | Cloudflare |
+|---|---|---|
+| Server | Node + Express | the same Express app inside a Worker (`server/worker.ts`) |
+| Database | Postgres | D1 (SQLite), migrations in `server/db/migrations-sqlite` |
+| Attachments | `ATTACHMENTS_DIR` on disk | an R2 bucket |
+| Frontend | served by Express | Workers static assets (`dist/`, headers in `public/_headers`) |
+| Rate limits | in memory | Workers Rate Limiting bindings |
+| Trash purge | hourly timer | hourly Cron Trigger |
+| Passwords and note locks | bcrypt / scrypt | PBKDF2-SHA256, 50,000 iterations |
+
+## What you need
+
+- A Cloudflare account. Everything below fits the free plan.
+- R2 enabled on the account. Cloudflare asks for a payment method before it turns R2 on, even
+  though usage inside the free allowance (10 GB stored) costs nothing.
+- Node 22 or later, and this repository.
+
+## First deploy
+
+```sh
+npm install
+npx wrangler login
+
+# Secrets (prompted for; never put them in wrangler.jsonc)
+npx wrangler secret put SESSION_SECRET    # a long random string, e.g. `openssl rand -hex 32`
+npx wrangler secret put ADMIN_EMAIL       # the first admin account,
+npx wrangler secret put ADMIN_PASSWORD    # created on the first request
+
+npm run cf:deploy
+```
+
+`npm run cf:deploy` builds the frontend, deploys the Worker (creating the D1 database and R2 bucket
+on the first run and writing their IDs into `wrangler.jsonc`) and applies the database migrations.
+Wrangler prints the app's `*.workers.dev` URL. Log in with the admin email and password; you can
+remove those two secrets afterwards (`npx wrangler secret delete ADMIN_PASSWORD`).
+
+Commit the IDs Wrangler wrote into `wrangler.jsonc` so later deploys use the same resources.
+
+To deploy from GitHub instead, add `CLOUDFLARE_API_TOKEN` (with the *Edit Cloudflare Workers*
+template plus D1 edit) and `CLOUDFLARE_ACCOUNT_ID` as repository secrets and run the
+**Deploy to Cloudflare** workflow (`.github/workflows/deploy-cloudflare.yml`). Set the secrets
+above with Wrangler once first.
+
+## Updating
+
+Pull the new version and run `npm run cf:deploy` again. Migrations only ever add to the schema.
+
+## Running it locally
+
+```sh
+cp .dev.vars.example .dev.vars   # local secrets for wrangler dev
+npm run cf:dev                   # build, migrate the local D1, start on http://localhost:8787
+```
+
+`npm run test:d1` runs the server test suite against local D1 and R2 instead of Postgres.
+
+## Free-plan limits that matter
+
+| Limit | What it means for Cleep |
+|---|---|
+| 10 ms of CPU per request | Fine for normal use. A login costs about 8 ms (PBKDF2), so passwords use PBKDF2 here instead of bcrypt. `PASSWORD_HASH_ITERATIONS` tunes it (max 100,000). |
+| 100,000 requests a day | Static files don't count; each API call does. Plenty for a household. |
+| D1: 5 GB per account, 500 MB per database, 5 million rows read a day | Notes are small; this is thousands of notes with room to spare. |
+| R2: 10 GB stored | Photos, videos and recordings. Uploads over 100 MB are refused (same as Docker). |
+| 128 MB of memory | Locking a note encrypts its attachments in memory, so notes with attachments over 8 MB can't be locked here (`LOCK_ATTACHMENT_MAX_MB`). |
+
+Export and Google Keep import run in the browser on both deployments, so they aren't affected by
+these limits.
+
+## Differences from Docker
+
+- Passwords are hashed with PBKDF2 instead of bcrypt, and note locks derive their key with PBKDF2
+  instead of scrypt. A database can't move between the two kinds of deployment as-is: Cloudflare
+  can't check bcrypt hashes, so users moved from Docker would need an admin to reset their
+  password.
+- Link previews are fetched with `fetch()`. Workers have no route into a private network, so the
+  DNS pinning that guards the Docker server against SSRF isn't needed; the URL checks (http(s),
+  default ports, no private IP literals or `localhost`) still apply.
+- Rate limits are counted per Cloudflare location and are eventually consistent.
+- There's no `TRUST_PROXY`: the client IP comes from `CF-Connecting-IP`.
+
+## Configuration
+
+Set in `vars` in `wrangler.jsonc` (defaults are also built into `server/worker.ts`):
+
+| Variable | Default | |
+|---|---|---|
+| `PASSWORD_HASH` | `pbkdf2` | Leave as is; bcrypt can't run in a Worker. |
+| `PASSWORD_HASH_ITERATIONS` | `50000` | PBKDF2 iterations for passwords and note locks (10,000 to 100,000). |
+| `LOCK_ATTACHMENT_MAX_MB` | `8` | Largest attachment a lockable note may have. |
+| `COOKIE_SECURE` | `true` | Workers are always served over HTTPS. |
+| `CLIENT_IP_HEADER` | `cf-connecting-ip` | |
+
+Secrets: `SESSION_SECRET` (required), `ADMIN_EMAIL` and `ADMIN_PASSWORD` (to create the first admin).
+The rate-limit ceilings are set per binding under `ratelimits` in `wrangler.jsonc`.

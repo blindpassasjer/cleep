@@ -114,7 +114,8 @@ pass `--yes` to skip). A daily backup is one cron line: `0 3 * * * cd /srv/cleep
 attachment) and an **Import from Google Keep** picker — export your notes from
 [Google Takeout](https://takeout.google.com/) (select *Keep*), then upload the resulting `.zip`.
 Titles, checklists, colors, labels, pin/archive state and media all come across; trashed Keep
-notes are skipped.
+notes are skipped. Both run in your browser, which builds or reads the `.zip` and talks to the
+server in small requests.
 
 ### Publishing your own image
 
@@ -123,6 +124,13 @@ The `docker-publish.yml` GitHub Actions workflow builds and pushes
 their first publish, even in a public repo — after the first workflow run, open the package
 settings on GitHub and set its visibility to public so `docker compose pull` works without
 authentication.
+
+## Deploy on Cloudflare (free plan)
+
+Don't want to run a server? Cleep also runs on Cloudflare's free plan: a Worker for the app, D1
+for the database and R2 for attachments. Set three secrets with Wrangler and run
+`npm run cf:deploy`. See **[docs/cloudflare.md](docs/cloudflare.md)** for the steps, the free-plan
+limits and how it differs from Docker.
 
 ## Demo mode
 
@@ -187,7 +195,8 @@ DATABASE_URL_TEST=postgres://cleep:cleep@localhost:5432/cleep_test npm test
 `npm test` runs the Vitest server-integration suite against a real Postgres (it creates and
 truncates tables itself — point `DATABASE_URL_TEST` at a throwaway database). CI
 ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs lint, both builds, and the tests
-against a Postgres service container on every push and PR.
+against a Postgres service container on every push and PR. `npm run test:d1` runs the same suite
+against a local Cloudflare D1 database and R2 bucket instead (CI runs both).
 
 ## Tech stack
 
