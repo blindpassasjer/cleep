@@ -1,9 +1,7 @@
 import { eq } from 'drizzle-orm';
-import bcrypt from 'bcrypt';
+import { hashPassword } from '../lib/password.js';
 import { db } from './client.js';
 import { users } from './schema.js';
-
-const BCRYPT_ROUNDS = 12;
 
 /**
  * Idempotent admin bootstrap. If ADMIN_EMAIL/ADMIN_PASSWORD are both set and no user with that
@@ -37,7 +35,7 @@ export async function bootstrapAdmin(): Promise<void> {
     return;
   }
 
-  const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+  const passwordHash = await hashPassword(password);
   const id = crypto.randomUUID();
   const username = emailLower.split('@')[0] || 'admin';
 

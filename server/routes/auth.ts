@@ -1,5 +1,6 @@
 import { Router } from 'express';
-import bcrypt from 'bcrypt';
+import { hashPassword, needsRehash, UnsupportedHashError, verifyPassword } from '../lib/password.js';
+import { isUniqueViolation } from '../db/errors.js';
 import { and, eq, ne } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import { users, sessions } from '../db/schema.js';
@@ -14,12 +15,6 @@ import {
 import { toPublicUser } from '../lib/user.js';
 import { getRegistrationOpen } from '../lib/settings.js';
 
-const BCRYPT_ROUNDS = 12;
-
-const UNIQUE_VIOLATION = '23505';
-function isUniqueViolation(err: unknown): boolean {
-  return typeof err === 'object' && err !== null && 'code' in err && (err as { code?: string }).code === UNIQUE_VIOLATION;
-}
 
 export const authRouter = Router();
 
@@ -54,7 +49,7 @@ authRouter.post('/register', async (req, res) => {
       return;
     }
 
-    const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+    const passwordHash = await hashPassword(password);
     const emailLower = email.trim().toLowerCase();
     const [row] = await db
       .insert(users)
@@ -102,10 +97,20 @@ authRouter.post('/login', async (req, res) => {
       return;
     }
 
-    const valid = await bcrypt.compare(password, row.passwordHash);
+    let valid: boolean;
+    try {
+      valid = await verifyPassword(password, row.passwordHash);
+    } catch (err) {
+      if (!(err instanceof UnsupportedHashError)) throw err;
+      res.json({ user: null, error: 'This account needs a password reset. Ask an admin to set a new password for you.' });
+      return;
+    }
     if (!valid) {
       res.json({ user: null, error: 'Invalid email or password.' });
       return;
+    }
+    if (needsRehash(row.passwordHash)) {
+      await db.update(users).set({ passwordHash: await hashPassword(password) }).where(eq(users.id, row.id));
     }
 
     const token = generateSessionToken();
@@ -208,13 +213,16 @@ authRouter.post('/password', requireAuth, async (req, res) => {
       return;
     }
 
-    const valid = await bcrypt.compare(currentPassword, row.passwordHash);
+    const valid = await verifyPassword(currentPassword, row.passwordHash).catch((err) => {
+      if (err instanceof UnsupportedHashError) return false;
+      throw err;
+    });
     if (!valid) {
       res.json({ error: 'Current password is incorrect.' });
       return;
     }
 
-    const passwordHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
+    const passwordHash = await hashPassword(newPassword);
     await db.update(users).set({ passwordHash }).where(eq(users.id, req.userId!));
 
     // Revoke every other session for this account -- a stolen/leaked cookie shouldn't survive a

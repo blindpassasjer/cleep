@@ -9,7 +9,7 @@ describe('createRateLimit', () => {
     const { createRateLimit } = await import('../server/middleware/rateLimit.js');
     const limit = createRateLimit({ windowMs: 1000, max: 2 });
 
-    const run = () => {
+    const run = async () => {
       let status = 200;
       const res = {
         status(code: number) {
@@ -21,19 +21,19 @@ describe('createRateLimit', () => {
         },
       };
       let passed = false;
-      limit({ ip: '1.2.3.4' } as never, res as never, () => {
+      await limit({ ip: '1.2.3.4' } as never, res as never, () => {
         passed = true;
       });
       return { status, passed };
     };
 
-    expect(run().passed).toBe(true);
-    expect(run().passed).toBe(true);
-    const blocked = run();
+    expect((await run()).passed).toBe(true);
+    expect((await run()).passed).toBe(true);
+    const blocked = await run();
     expect(blocked.passed).toBe(false);
     expect(blocked.status).toBe(429);
 
     vi.advanceTimersByTime(1001);
-    expect(run().passed).toBe(true);
+    expect((await run()).passed).toBe(true);
   });
 });

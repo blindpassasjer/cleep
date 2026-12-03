@@ -4,8 +4,9 @@ import { db } from '../db/client.js';
 import { attachments, notes } from '../db/schema.js';
 import { requireAuth } from '../middleware/session.js';
 import { uploadRateLimit } from '../middleware/rateLimit.js';
-import { localStorageAdapter } from '../storage/localStorageAdapter.js';
-import { attachmentToApi, kindFromMime, parseWaveformPeaks, sanitizeFilenameForPath, uploadSingleAttachment } from '../lib/attachments.js';
+import { storage } from '../storage/index.js';
+import { Transform } from 'node:stream';
+import { attachmentToApi, checkRawUpload, sanitizeFilenameForPath } from '../lib/attachments.js';
 
 export const noteAttachmentsRouter = Router({ mergeParams: true });
 noteAttachmentsRouter.use(requireAuth);
@@ -43,31 +44,56 @@ noteAttachmentsRouter.get('/', async (req, res) => {
   }
 });
 
-noteAttachmentsRouter.post('/', uploadRateLimit, uploadSingleAttachment, async (req, res) => {
+noteAttachmentsRouter.post('/', uploadRateLimit, async (req, res) => {
   try {
     const noteId = (req.params as { noteId: string }).noteId;
+    const check = checkRawUpload({
+      contentType: req.headers['content-type'],
+      contentLength: req.headers['content-length'],
+      filename: req.header('x-filename'),
+      waveformPeaks: req.header('x-waveform-peaks'),
+    });
+    if (!check.ok) {
+      req.resume();
+      res.status(check.status).json({ error: check.error });
+      return;
+    }
     if (!(await assertOwnsNote(req.userId!, noteId))) {
+      req.resume();
       res.status(404).json({ error: 'Note not found.' });
       return;
     }
     if (await isLocked(noteId)) {
+      req.resume();
       res.status(403).json({ error: 'Unlock this note before adding attachments.' });
       return;
     }
-    const file = req.file;
-    if (!file) {
-      res.status(400).json({ error: 'No file provided.' });
-      return;
-    }
-    const kind = kindFromMime(file.mimetype);
-    if (!kind) {
-      res.status(400).json({ error: 'Only image, video, and audio files are accepted.' });
-      return;
-    }
+    const { meta } = check;
 
     const id = crypto.randomUUID();
-    const storageKey = `${req.userId}/${noteId}/${id}-${sanitizeFilenameForPath(file.originalname)}`;
-    await localStorageAdapter.save(storageKey, file.buffer);
+    const storageKey = `${req.userId}/${noteId}/${id}-${sanitizeFilenameForPath(meta.originalName)}`;
+
+    // Content-Length was checked above, but the body is counted too: a client that lies about it
+    // must not be able to write more than the limit (or a short file under a full-size row).
+    let received = 0;
+    const counter = new Transform({
+      transform(chunk: Buffer, _enc, cb) {
+        received += chunk.length;
+        if (received > meta.sizeBytes) cb(new Error('UPLOAD_TOO_LONG'));
+        else cb(null, chunk);
+      },
+    });
+    try {
+      await storage.save(storageKey, req.pipe(counter));
+    } catch (err) {
+      await storage.delete(storageKey).catch(() => {});
+      throw err;
+    }
+    if (received !== meta.sizeBytes) {
+      await storage.delete(storageKey);
+      res.status(400).json({ error: 'Upload was incomplete. Please try again.' });
+      return;
+    }
 
     const [row] = await db
       .insert(attachments)
@@ -75,19 +101,19 @@ noteAttachmentsRouter.post('/', uploadRateLimit, uploadSingleAttachment, async (
         id,
         noteId,
         userId: req.userId!,
-        kind,
-        originalName: file.originalname,
+        kind: meta.kind,
+        originalName: meta.originalName,
         storageKey,
-        mimeType: file.mimetype,
-        sizeBytes: file.size,
-        waveformPeaks: kind === 'audio' ? parseWaveformPeaks(req.body?.waveformPeaks) : null,
+        mimeType: meta.mimeType,
+        sizeBytes: meta.sizeBytes,
+        waveformPeaks: meta.waveformPeaks,
       })
       .returning();
 
     res.status(201).json({ attachment: attachmentToApi(row) });
   } catch (err) {
     console.error('Upload attachment failed:', err);
-    res.status(500).json({ error: 'Something went wrong. Please try again.' });
+    if (!res.headersSent) res.status(500).json({ error: 'Something went wrong. Please try again.' });
   }
 });
 
@@ -107,7 +133,7 @@ noteAttachmentsRouter.delete('/:attachmentId', async (req, res) => {
       res.status(404).json({ error: 'Attachment not found.' });
       return;
     }
-    await localStorageAdapter.delete(row.storageKey);
+    await storage.delete(row.storageKey);
     res.json({ ok: true });
   } catch (err) {
     console.error('Delete attachment failed:', err);

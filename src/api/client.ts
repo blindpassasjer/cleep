@@ -128,11 +128,19 @@ const realApi = {
   detachLabel: (noteId: string, labelId: string) => request<{ ok: true }>(`/notes/${noteId}/labels/${labelId}`, { method: 'DELETE' }),
 
   listAttachments: (noteId: string) => request<{ attachments: Attachment[] }>(`/notes/${noteId}/attachments`),
-  uploadAttachment: (noteId: string, file: File | Blob, filename?: string, waveformPeaks?: number[]) => {
-    const formData = new FormData();
-    formData.append('file', file, filename);
-    if (waveformPeaks) formData.append('waveformPeaks', JSON.stringify(waveformPeaks));
-    return upload<{ attachment: Attachment }>(`/notes/${noteId}/attachments`, formData);
+  // The file is sent as the raw request body (not multipart) so the server can stream it straight
+  // into storage; its name and waveform ride along in headers.
+  uploadAttachment: async (noteId: string, file: File | Blob, filename?: string, waveformPeaks?: number[]) => {
+    const name = filename ?? (file instanceof File ? file.name : 'file');
+    const headers: Record<string, string> = {
+      'Content-Type': file.type || 'application/octet-stream',
+      'X-Filename': encodeURIComponent(name),
+    };
+    if (waveformPeaks) headers['X-Waveform-Peaks'] = JSON.stringify(waveformPeaks);
+    const res = await fetch(`/api/notes/${noteId}/attachments`, { method: 'POST', body: file, headers, credentials: 'same-origin' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data?.error ?? 'Upload failed.');
+    return data as { attachment: Attachment };
   },
   deleteAttachment: (noteId: string, attachmentId: string) =>
     request<{ ok: true }>(`/notes/${noteId}/attachments/${attachmentId}`, { method: 'DELETE' }),

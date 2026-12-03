@@ -9,7 +9,7 @@ import { db } from '../db/client.js';
 import { notes, noteLabels, labels, attachments, type ChecklistItem } from '../db/schema.js';
 import { requireAuth } from '../middleware/session.js';
 import { uploadRateLimit } from '../middleware/rateLimit.js';
-import { localStorageAdapter } from '../storage/localStorageAdapter.js';
+import { storage } from '../storage/index.js';
 import { kindFromMime, sanitizeFilenameForPath } from '../lib/attachments.js';
 import { VALID_COLORS } from '../lib/colors.js';
 import { blocksFromLegacy, effectiveBlocks } from '../lib/blocks.js';
@@ -28,12 +28,12 @@ dataTransferRouter.get('/export', uploadRateLimit, async (req, res) => {
       db.select().from(notes).where(eq(notes.userId, userId)).orderBy(asc(notes.createdAt)),
       db.select().from(labels).where(eq(labels.userId, userId)).orderBy(asc(labels.name)),
     ]);
-    const noteIds = noteRows.map((n) => n.id);
     const [noteLabelRows, attachmentRows] = await Promise.all([
-      noteIds.length ? db.select().from(noteLabels).where(inArray(noteLabels.noteId, noteIds)) : Promise.resolve([]),
-      noteIds.length
-        ? db.select().from(attachments).where(inArray(attachments.noteId, noteIds)).orderBy(asc(attachments.createdAt))
-        : Promise.resolve([]),
+      db
+        .select()
+        .from(noteLabels)
+        .where(inArray(noteLabels.noteId, db.select({ id: notes.id }).from(notes).where(eq(notes.userId, userId)))),
+      db.select().from(attachments).where(eq(attachments.userId, userId)).orderBy(asc(attachments.createdAt)),
     ]);
 
     const labelsByNote = new Map<string, string[]>();
@@ -110,7 +110,7 @@ dataTransferRouter.get('/export', uploadRateLimit, async (req, res) => {
         const meta = note.attachments[i];
         const row = (attachmentsByNote.get(note.id) ?? [])[i];
         if (!row) continue;
-        const file = await localStorageAdapter.read(row.storageKey);
+        const file = await storage.read(row.storageKey);
         if (file) archive.append(file.stream as Readable, { name: meta.path });
       }
     }
@@ -341,7 +341,7 @@ dataTransferRouter.post('/import/keep', uploadRateLimit, uploadZip, async (req, 
         const attId = crypto.randomUUID();
         const originalName = basename(fp);
         const storageKey = `${userId}/${noteId}/${attId}-${sanitizeFilenameForPath(originalName)}`;
-        await localStorageAdapter.save(storageKey, buf);
+        await storage.save(storageKey, buf);
         await db.insert(attachments).values({
           id: attId,
           noteId,

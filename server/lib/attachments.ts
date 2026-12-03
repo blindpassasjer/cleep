@@ -1,9 +1,7 @@
-import multer from 'multer';
-import type { Request, Response, NextFunction } from 'express';
-import { inArray } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import { attachments } from '../db/schema.js';
-import { localStorageAdapter } from '../storage/localStorageAdapter.js';
+import { storage } from '../storage/index.js';
 
 export const ATTACHMENT_MAX_SIZE_BYTES = 100 * 1024 * 1024; // covers a short video/audio recording
 
@@ -24,37 +22,66 @@ export function kindFromMime(rawMimeType: string): AttachmentKind | null {
   return null;
 }
 
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: ATTACHMENT_MAX_SIZE_BYTES },
-  fileFilter: (_req, file, cb) => {
-    if (!kindFromMime(file.mimetype)) {
-      cb(new Error('INVALID_FILE_TYPE'));
-      return;
-    }
-    cb(null, true);
-  },
-});
+/**
+ * Attachment uploads are the raw file as the request body (no multipart), so the server can stream
+ * it straight into storage without buffering -- the only way a 100MB video fits a Cloudflare
+ * Worker's 128MB of memory. The file's name and (for recorded audio) waveform travel in headers:
+ *
+ *   Content-Type:      the file's MIME type
+ *   Content-Length:    required, at most ATTACHMENT_MAX_SIZE_BYTES
+ *   X-Filename:        encodeURIComponent(original name)
+ *   X-Waveform-Peaks:  optional JSON array of 0..1 numbers
+ */
+export interface RawUploadMeta {
+  mimeType: string;
+  kind: AttachmentKind;
+  originalName: string;
+  sizeBytes: number;
+  waveformPeaks: number[] | null;
+}
 
-/** Wraps multer's single-file middleware so its errors come back as normal JSON error responses. */
-export function uploadSingleAttachment(req: Request, res: Response, next: NextFunction): void {
-  upload.single('file')(req, res, (err: unknown) => {
-    if (!err) {
-      next();
-      return;
+export type RawUploadCheck = { ok: true; meta: RawUploadMeta } | { ok: false; status: number; error: string };
+
+/** Validates an upload's headers before any of its body is read. Shared by the Node and Worker paths. */
+export function checkRawUpload(headers: {
+  contentType?: string | null;
+  contentLength?: string | null;
+  filename?: string | null;
+  waveformPeaks?: string | null;
+}): RawUploadCheck {
+  const mimeType = (headers.contentType ?? '').split(';')[0].trim().toLowerCase();
+  const kind = kindFromMime(mimeType);
+  if (!kind) return { ok: false, status: 400, error: 'Only image, video, and audio files are accepted.' };
+
+  const rawLength = headers.contentLength ?? '';
+  const sizeBytes = /^\d+$/.test(rawLength) ? Number(rawLength) : NaN;
+  if (!Number.isSafeInteger(sizeBytes) || sizeBytes <= 0) {
+    return { ok: false, status: 411, error: 'No file provided.' };
+  }
+  if (sizeBytes > ATTACHMENT_MAX_SIZE_BYTES) {
+    return { ok: false, status: 413, error: `File is too large. Maximum size is ${ATTACHMENT_MAX_SIZE_BYTES / (1024 * 1024)}MB.` };
+  }
+
+  let originalName = 'file';
+  if (headers.filename) {
+    try {
+      originalName = decodeURIComponent(headers.filename);
+    } catch {
+      originalName = headers.filename;
     }
-    const asAny = err as { code?: string; message?: string };
-    if (asAny.code === 'LIMIT_FILE_SIZE') {
-      res.status(400).json({ error: `File is too large. Maximum size is ${ATTACHMENT_MAX_SIZE_BYTES / (1024 * 1024)}MB.` });
-      return;
-    }
-    if (asAny.message === 'INVALID_FILE_TYPE') {
-      res.status(400).json({ error: 'Only image, video, and audio files are accepted.' });
-      return;
-    }
-    console.error('Attachment upload failed:', err);
-    res.status(500).json({ error: 'Something went wrong. Please try again.' });
-  });
+  }
+  originalName = originalName.replace(/[\r\n]/g, '').trim().slice(0, 255) || 'file';
+
+  return {
+    ok: true,
+    meta: {
+      mimeType,
+      kind,
+      originalName,
+      sizeBytes,
+      waveformPeaks: kind === 'audio' ? parseWaveformPeaks(headers.waveformPeaks ?? undefined) : null,
+    },
+  };
 }
 
 export function sanitizeFilenameForPath(name: string): string {
@@ -103,15 +130,32 @@ export function attachmentToApi(row: AttachmentRow) {
   };
 }
 
+// D1 (the Cloudflare database) allows at most 100 bound parameters per query, so any list of ids
+// that goes into an IN (...) is sent in chunks of this size.
+export const ID_CHUNK_SIZE = 90;
+
+export function chunk<T>(items: T[], size = ID_CHUNK_SIZE): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
+
 /**
- * Deletes the on-disk files for every attachment on the given notes. Call this BEFORE deleting
+ * Deletes the stored files for every attachment on the given notes. Call this BEFORE deleting
  * the notes themselves — the `attachments` table row cascades away with its note automatically,
- * but that's a DB-only cascade; nothing removes the actual file from ATTACHMENTS_DIR unless we do
- * it here first, which would otherwise leave orphaned files behind on every permanent delete
- * (direct or via the trash auto-purge job).
+ * but that's a DB-only cascade; nothing removes the actual file from storage unless we do it here
+ * first, which would otherwise leave orphaned files behind on every permanent delete (direct or
+ * via the trash auto-purge job).
  */
 export async function deleteAttachmentFilesForNotes(noteIds: string[]): Promise<void> {
-  if (noteIds.length === 0) return;
-  const rows = await db.select({ storageKey: attachments.storageKey }).from(attachments).where(inArray(attachments.noteId, noteIds));
-  await Promise.all(rows.map((row) => localStorageAdapter.delete(row.storageKey)));
+  for (const ids of chunk(noteIds)) {
+    const rows = await db.select({ storageKey: attachments.storageKey }).from(attachments).where(inArray(attachments.noteId, ids));
+    await storage.deleteMany(rows.map((row) => row.storageKey));
+  }
+}
+
+/** Same as deleteAttachmentFilesForNotes, for every attachment a user owns (account deletion). */
+export async function deleteAttachmentFilesForUser(userId: string): Promise<void> {
+  const rows = await db.select({ storageKey: attachments.storageKey }).from(attachments).where(eq(attachments.userId, userId));
+  await storage.deleteMany(rows.map((row) => row.storageKey));
 }
