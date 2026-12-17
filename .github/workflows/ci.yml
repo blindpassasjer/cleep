@@ -43,9 +43,11 @@ jobs:
 
       - run: npm run server:build
 
-      - run: npm test
+      - run: npm run test:web
 
-      # The same suite against local D1 + R2 (the Cloudflare data path), then a Worker bundle check.
+      - run: npm run test:server
+
+      # The server suite against local D1 + R2 (the Cloudflare data path), then a Worker bundle check.
       - run: npm run test:d1
 
       - run: npx wrangler deploy --dry-run --outdir /tmp/worker-bundle
