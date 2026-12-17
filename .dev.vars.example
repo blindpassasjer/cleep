@@ -1,0 +1,6 @@
+# Secrets for Cleep on Cloudflare. For `npm run cf:dev`, copy this to .dev.vars (git ignores it)
+# and fill in the values. In production, set them as secrets in the dashboard or with
+# `npx wrangler secret put <NAME>`.
+SESSION_SECRET=
+ADMIN_EMAIL=
+ADMIN_PASSWORD=

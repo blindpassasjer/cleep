@@ -7,7 +7,7 @@ import { eq } from 'drizzle-orm';
 type TestAgent = ReturnType<typeof request.agent>;
 import { createApp } from '../server/app.js';
 import { db } from '../server/db/client.js';
-import { users, appSettings } from '../server/db/schema.js';
+import { users, appSettings } from '../server/db/tables.js';
 
 export const app = createApp();
 

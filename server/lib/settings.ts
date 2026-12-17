@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { db } from '../db/client.js';
-import { appSettings } from '../db/schema.js';
+import { appSettings } from '../db/tables.js';
 
 const SETTINGS_ID = 'singleton';
 

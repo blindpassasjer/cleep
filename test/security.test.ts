@@ -27,3 +27,20 @@ describe('security headers', () => {
     expect(secure.headers['strict-transport-security']).toContain('max-age=');
   });
 });
+
+describe('static asset headers on Cloudflare (public/_headers)', () => {
+  it('match the headers the server sends', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { securityHeaderList } = await import('../server/middleware/securityHeaders.js');
+    const text = readFileSync(new URL('../public/_headers', import.meta.url), 'utf8');
+    const block = text.split(/^\/\*$/m)[1].split(/\n\s*\n/)[0];
+    const fromFile = block
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => [line.slice(0, line.indexOf(':')), line.slice(line.indexOf(':') + 1).trim()]);
+
+    process.env.COOKIE_SECURE = 'true'; // Workers are always served over HTTPS
+    expect(fromFile).toEqual(securityHeaderList());
+  });
+});

@@ -318,7 +318,6 @@ export const mockApi = {
     });
   },
 
-  exportUrl: () => '/api/export',
-  importGoogleKeep: () =>
-    delay({ imported: 0, skippedTrashed: 0, errors: ['Import is not available in the demo.'] }),
+  exportData: (): Promise<never> => Promise.reject(new Error('Export is not available in the demo.')),
+  importNotes: (): Promise<never> => Promise.reject(new Error('Import is not available in the demo.')),
 };

@@ -56,6 +56,30 @@ function isPrivateAddress(ip: string): boolean {
 
 export class SsrfError extends Error {}
 
+/**
+ * The checks that need no DNS: http(s) on a default port, and no private IP literal or localhost.
+ * On its own this is what the Cloudflare Worker uses (its fetch() has no route to a private
+ * network, and the runtime resolves the name itself); Node also resolves and pins, below.
+ */
+export function checkUrlShape(rawUrl: string): { url: URL; host: string; isIpLiteral: boolean } {
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    throw new SsrfError('Invalid URL.');
+  }
+  if (!ALLOWED_PROTOCOLS.has(url.protocol)) throw new SsrfError(`Disallowed protocol: ${url.protocol}`);
+  if (!ALLOWED_PORTS.has(url.port)) throw new SsrfError(`Disallowed port: ${url.port}`);
+
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  if (net.isIP(host)) {
+    if (isPrivateAddress(host)) throw new SsrfError(`Private address: ${host}`);
+    return { url, host, isIpLiteral: true };
+  }
+  if (host === 'localhost' || host.endsWith('.localhost')) throw new SsrfError(`Private address: ${host}`);
+  return { url, host, isIpLiteral: false };
+}
+
 export interface SafeTarget {
   /** The parsed, validated URL. */
   url: URL;
@@ -70,21 +94,8 @@ export interface SafeTarget {
  * returns the URL together with one resolved public address to pin the connection to.
  */
 export async function assertPublicUrl(rawUrl: string): Promise<SafeTarget> {
-  let url: URL;
-  try {
-    url = new URL(rawUrl);
-  } catch {
-    throw new SsrfError('Invalid URL.');
-  }
-  if (!ALLOWED_PROTOCOLS.has(url.protocol)) throw new SsrfError(`Disallowed protocol: ${url.protocol}`);
-  if (!ALLOWED_PORTS.has(url.port)) throw new SsrfError(`Disallowed port: ${url.port}`);
-
-  const host = url.hostname.replace(/^\[|\]$/g, '');
-  if (net.isIP(host)) {
-    if (isPrivateAddress(host)) throw new SsrfError(`Private address: ${host}`);
-    return { url, address: host };
-  }
-  if (host === 'localhost') throw new SsrfError('Private address: localhost');
+  const { url, host, isIpLiteral } = checkUrlShape(rawUrl);
+  if (isIpLiteral) return { url, address: host };
 
   // Collect every address the host resolves to. `dns.lookup` follows the OS resolver (respects
   // /etc/hosts, musl/glibc quirks and all); on some setups -- notably Synology's Docker bridge --

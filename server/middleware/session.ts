@@ -1,9 +1,9 @@
 import type { Request, Response, NextFunction } from 'express';
 import { eq } from 'drizzle-orm';
 import { db } from '../db/client.js';
-import { sessions, users } from '../db/schema.js';
+import { sessions, users } from '../db/tables.js';
 
-const SESSION_COOKIE = 'session';
+export const SESSION_COOKIE = 'session';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
 declare global {
@@ -53,17 +53,22 @@ export function getSessionToken(req: Request): string | null {
   return typeof token === 'string' && token.length > 0 ? token : null;
 }
 
+/** The user a (verified) session token belongs to, or null if it is unknown or expired. */
+export async function userIdForSessionToken(token: string): Promise<string | null> {
+  const rows = await db.select().from(sessions).where(eq(sessions.token, token)).limit(1);
+  const session = rows[0];
+  if (!session || session.expiresAt.getTime() < Date.now()) return null;
+  return session.userId;
+}
+
 /** Resolves the session cookie to a userId and attaches it to the request, if valid. Never rejects. */
 export async function attachSession(req: Request, _res: Response, next: NextFunction): Promise<void> {
   try {
     const token = getSessionToken(req);
     if (!token) return next();
 
-    const rows = await db.select().from(sessions).where(eq(sessions.token, token)).limit(1);
-    const session = rows[0];
-    if (!session || session.expiresAt.getTime() < Date.now()) return next();
-
-    req.userId = session.userId;
+    const userId = await userIdForSessionToken(token);
+    if (userId) req.userId = userId;
     next();
   } catch (err) {
     console.error('Session lookup failed:', err);

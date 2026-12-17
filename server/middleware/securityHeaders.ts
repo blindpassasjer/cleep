@@ -10,21 +10,30 @@ const CSP =
 // to https:// for a host that has no certificate and lock users out.
 const HSTS = 'max-age=15552000; includeSubDomains';
 
+/**
+ * Every response's security headers. Also used by the Cloudflare Worker for the responses it builds
+ * itself, and mirrored in public/_headers for static assets there (test/security.test.ts checks).
+ */
+export function securityHeaderList(): [string, string][] {
+  const list: [string, string][] = [
+    ['X-Content-Type-Options', 'nosniff'],
+    ['X-Frame-Options', 'DENY'],
+    ['Referrer-Policy', 'strict-origin-when-cross-origin'],
+    // Everything the app loads is same-origin, except note images/media which the sanitizer
+    // (src/lib/sanitizeHtml.ts) and attachment previews can point at http(s)/blob: URLs. No
+    // inline/eval script or style is used anywhere, so script-src/style-src stay 'self'.
+    ['Content-Security-Policy', CSP],
+    // camera/microphone are 'self' -- the app records audio and video. The rest are switched off.
+    ['Permissions-Policy', 'camera=(self), microphone=(self), geolocation=(), payment=(), usb=()'],
+    ['Cross-Origin-Opener-Policy', 'same-origin'],
+    ['Cross-Origin-Resource-Policy', 'same-origin'],
+    ['X-Permitted-Cross-Domain-Policies', 'none'],
+  ];
+  if (process.env.COOKIE_SECURE === 'true') list.push(['Strict-Transport-Security', HSTS]);
+  return list;
+}
+
 export function securityHeaders(_req: Request, res: Response, next: NextFunction): void {
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Frame-Options', 'DENY');
-  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  // Everything the app loads is same-origin, except note images/media which the sanitizer
-  // (src/lib/sanitizeHtml.ts) and attachment previews can point at http(s)/blob: URLs. No
-  // inline/eval script or style is used anywhere, so script-src/style-src stay 'self'.
-  res.setHeader('Content-Security-Policy', CSP);
-  // camera/microphone are 'self' -- the app records audio and video. The rest are switched off.
-  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=(), payment=(), usb=()');
-  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
-  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
-  res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
-  if (process.env.COOKIE_SECURE === 'true') {
-    res.setHeader('Strict-Transport-Security', HSTS);
-  }
+  for (const [name, value] of securityHeaderList()) res.setHeader(name, value);
   next();
 }

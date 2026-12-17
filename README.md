@@ -114,7 +114,8 @@ pass `--yes` to skip). A daily backup is one cron line: `0 3 * * * cd /srv/cleep
 attachment) and an **Import from Google Keep** picker — export your notes from
 [Google Takeout](https://takeout.google.com/) (select *Keep*), then upload the resulting `.zip`.
 Titles, checklists, colors, labels, pin/archive state and media all come across; trashed Keep
-notes are skipped.
+notes are skipped. Both run in your browser, which builds or reads the `.zip` and talks to the
+server in small requests.
 
 ### Publishing your own image
 
@@ -123,6 +124,17 @@ The `docker-publish.yml` GitHub Actions workflow builds and pushes
 their first publish, even in a public repo — after the first workflow run, open the package
 settings on GitHub and set its visibility to public so `docker compose pull` works without
 authentication.
+
+## Deploy on Cloudflare (free plan)
+
+Don't want to run a server? Cleep also runs on Cloudflare's free plan, with no card needed: a
+Worker for the app, D1 for the database and Durable Objects for attachments.
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/blindpassasjer/cleep)
+
+The button copies the repository to your GitHub account, creates everything Cleep needs and asks for
+three secrets. You can also deploy from your computer with `npm run cf:deploy`. See **[docs/cloudflare.md](docs/cloudflare.md)** for the steps, the free-plan
+limits and how it differs from Docker.
 
 ## Demo mode
 
@@ -190,8 +202,10 @@ hooks, the HTML sanitizer and other `src/lib` helpers, and the demo's mock API) 
 Library under jsdom; its tests live next to the code as `src/**/*.test.{ts,tsx}`. `server` is the
 integration suite in `test/`, which runs against a real Postgres (it creates and truncates tables
 itself — point `DATABASE_URL_TEST` at a throwaway database); run it alone with
-`npm run test:server`. CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs lint, both
-builds, and both test projects against a Postgres service container on every push and PR.
+`npm run test:server`. `npm run test:d1` runs the same server suite against a local Cloudflare D1
+database and R2 bucket instead. CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs
+lint, both builds, both test projects against a Postgres service container, and the D1 suite on
+every push and PR.
 
 ## Tech stack
 

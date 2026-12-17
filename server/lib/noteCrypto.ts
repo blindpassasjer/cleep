@@ -2,10 +2,11 @@
 // stored -- the server persists only a salt, a verifier (so a wrong password can be rejected
 // without attempting a real decrypt), and the AES-256-GCM parameters for whatever's encrypted
 // under that key. Losing the password means losing the note: there is no recovery path by design.
-import { createCipheriv, createDecipheriv, createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHmac, pbkdf2, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 
 const scryptAsync = promisify(scrypt) as (password: string, salt: Buffer, keylen: number) => Promise<Buffer>;
+const pbkdf2Async = promisify(pbkdf2);
 
 const KEY_LEN = 32; // AES-256
 const IV_LEN = 12; // GCM standard nonce size
@@ -26,6 +27,34 @@ export function generateSalt(): Buffer {
  *  "unlock this note" action, but callers must never run it on a bulk-read path like GET /notes. */
 export async function deriveKey(password: string, salt: Buffer): Promise<Buffer> {
   return scryptAsync(password, salt, KEY_LEN);
+}
+
+// A note's stored `lockSalt` also says how its key was derived:
+//   "<base64 salt>"                        scrypt (the Docker default, and every note locked before this)
+//   "pbkdf2-sha256$<iterations>$<base64>"  PBKDF2, used when PASSWORD_HASH=pbkdf2 (Cloudflare), since
+//                                          scrypt costs ~40ms of CPU there against a 10ms budget.
+// Unlocking always follows what the note says, so a database moved between the two keeps working.
+const PBKDF2_PREFIX = 'pbkdf2-sha256$';
+const DEFAULT_LOCK_PBKDF2_ITERATIONS = 50_000;
+
+function lockPbkdf2Iterations(): number {
+  const raw = Number(process.env.PASSWORD_HASH_ITERATIONS);
+  return Number.isInteger(raw) && raw >= 10_000 && raw <= 100_000 ? raw : DEFAULT_LOCK_PBKDF2_ITERATIONS;
+}
+
+/** A fresh `lockSalt` value for a note being locked now, in this deployment's scheme. */
+export function newLockSalt(): string {
+  const salt = generateSalt().toString('base64');
+  return process.env.PASSWORD_HASH === 'pbkdf2' ? `${PBKDF2_PREFIX}${lockPbkdf2Iterations()}$${salt}` : salt;
+}
+
+/** Derives a note's key from its password and stored `lockSalt` (either format above). */
+export async function deriveLockKey(password: string, storedSalt: string): Promise<Buffer> {
+  if (storedSalt.startsWith(PBKDF2_PREFIX)) {
+    const [iterations, salt] = storedSalt.slice(PBKDF2_PREFIX.length).split('$');
+    return pbkdf2Async(password, Buffer.from(salt, 'base64'), Number(iterations), KEY_LEN, 'sha256');
+  }
+  return deriveKey(password, Buffer.from(storedSalt, 'base64'));
 }
 
 /** A password-check value derived from the key, so the server can reject a wrong password with a
