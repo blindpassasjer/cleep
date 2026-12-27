@@ -24,6 +24,7 @@ All notable changes to Cleep are documented here. This project adheres to
   requests, so videos and recordings can seek.
 - Label filters, paging and bulk deletes run in SQL without long parameter lists, and new
   indexes speed up per-user queries (migration 0011).
+- The support links in the top bar and Settings point to GitHub Sponsors instead of Vipps.
 
 ### Removed
 
