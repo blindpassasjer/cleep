@@ -310,12 +310,12 @@ export function SettingsPage({ user, onUserUpdate, onClose, onLogout, theme, onT
         </div>
         <div className="coffee-popover-options">
           <a
-            href="https://qr.vipps.no/box/ed3eba16-02d1-4fdd-8912-700acdb1442e/pay-in"
+            href="https://github.com/sponsors/blindpassasjer"
             target="_blank"
             rel="noopener noreferrer"
             className="coffee-option coffee-option-accent"
           >
-            <span>Vipps me</span>
+            <span>GitHub Sponsors</span>
             <IconArrowUpRight width={15} height={15} />
           </a>
           <a href="https://buymeacoffee.com/blindpassasjer" target="_blank" rel="noopener noreferrer" className="coffee-option">
